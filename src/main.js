@@ -1,0 +1,701 @@
+import "./style.css";
+import feMtlUrl from "./assets/fonts/GL-Nummernschild-Mtl.ttf";
+import feEngUrl from "./assets/fonts/GL-Nummernschild-Eng.ttf";
+
+const $ = s => document.querySelector(s);
+
+// FE-Schrift (GL-Nummernschild, free license) hosted locally; re-render once ready
+Promise.all([
+  new FontFace("FE-Mittelschrift",`url(${feMtlUrl})`).load(),
+  new FontFace("FE-Engschrift",`url(${feEngUrl})`).load(),
+]).then(fonts=>{ fonts.forEach(f=>document.fonts.add(f)); scheduleRender(); })
+  .catch(()=>{});
+
+// ---- state ----
+const view = $("#view"), vctx = view.getContext("2d");
+const doc = document.createElement("canvas"), dctx = doc.getContext("2d");
+let NW=0, NH=0;                 // natural dimensions
+let points = [];               // current quad points in natural coords [{x,y}]
+let dragIndex = -1;
+const ORDER = ["oben-links","oben-rechts","unten-rechts","unten-links"];
+let mode = "plate";
+let blurAmt = 26;
+let plateText = "AB CD 123";
+let lightAdapt = 0.42, wearAmt = 0.02;
+let holderOn = false, holderText = "www.meine-website.de";
+const history = [];            // snapshots (canvases) for undo
+let rafPending = false;
+
+// ---- plate templates ----
+const TEMPLATES = [
+  {id:"de",    name:"Deutschland – Standard (schwarz)",     country:"D",  textColor:"#111",     seal:true},
+  {id:"de-red",name:"Deutschland – Händler (rot)",          country:"D",  textColor:"#c8102e",  seal:true},
+  {id:"de-grn",name:"Deutschland – Grün (steuerbefreit)",   country:"D",  textColor:"#177a3a",  seal:true},
+  {id:"de-kz", name:"Deutschland – Kurzzeit (gelb)",        country:"D",  textColor:"#111",     seal:true, yellowBand:true},
+  {id:"at",    name:"Österreich",                           country:"A",  textColor:"#111"},
+  {id:"ch",    name:"Schweiz",                              country:"CH", textColor:"#111"},
+  {id:"fr",    name:"Frankreich",                           country:"F",  textColor:"#111"},
+  {id:"nl",    name:"Niederlande (gelb)",                   country:"NL", textColor:"#111", plateBg:"#f4c400"},
+  {id:"pl",    name:"Polen",                                country:"PL", textColor:"#111"},
+  {id:"it",    name:"Italien",                              country:"I",  textColor:"#111"},
+  {id:"es",    name:"Spanien",                              country:"E",  textColor:"#111"},
+  {id:"be",    name:"Belgien",                              country:"B",  textColor:"#111"},
+];
+let tpl = TEMPLATES[0];
+let plateSide = "front";      // front = nur Stempelplakette · rear = HU + Stempel
+let huMM = 12, huYY = 2027;   // HU-Plakette Monat/Jahr
+let seasonOn = false, seasonFrom = "03", seasonTo = "10";
+
+// ---- geometry: homography (4->4) ----
+function solveHomography(src, dst){
+  // src,dst arrays of 4 {x,y}. Returns [h0..h7] with h8=1.
+  const A=[], b=[];
+  for(let i=0;i<4;i++){
+    const {x,y}=src[i], {x:u,y:v}=dst[i];
+    A.push([x,y,1,0,0,0,-x*u,-y*u]); b.push(u);
+    A.push([0,0,0,x,y,1,-x*v,-y*v]); b.push(v);
+  }
+  return gauss(A,b);
+}
+function gauss(A,b){
+  const n=b.length;
+  for(let i=0;i<n;i++){
+    let p=i;
+    for(let r=i+1;r<n;r++) if(Math.abs(A[r][i])>Math.abs(A[p][i])) p=r;
+    [A[i],A[p]]=[A[p],A[i]]; [b[i],b[p]]=[b[p],b[i]];
+    const piv=A[i][i]||1e-9;
+    for(let c=i;c<n;c++) A[i][c]/=piv; b[i]/=piv;
+    for(let r=0;r<n;r++){ if(r===i)continue; const f=A[r][i];
+      for(let c=i;c<n;c++) A[r][c]-=f*A[i][c]; b[r]-=f*b[i]; }
+  }
+  return b;
+}
+const applyH=(H,x,y)=>{ const w=H[6]*x+H[7]*y+1;
+  return [(H[0]*x+H[1]*y+H[2])/w,(H[3]*x+H[4]*y+H[5])/w]; };
+
+// draw a texture canvas warped onto quad (perspective via triangle mesh)
+function drawWarped(ctx, tex, quad){
+  const tw=tex.width, th=tex.height;
+  const srcC=[{x:0,y:0},{x:tw,y:0},{x:tw,y:th},{x:0,y:th}];
+  const H=solveHomography(srcC,quad);
+  const NX=44, NY=10;
+  const gx=(i,j)=>{ const sx=tw*i/NX, sy=th*j/NY; const [dx,dy]=applyH(H,sx,sy);
+    return {sx,sy,dx,dy}; };
+  for(let j=0;j<NY;j++) for(let i=0;i<NX;i++){
+    const a=gx(i,j), b=gx(i+1,j), c=gx(i+1,j+1), d=gx(i,j+1);
+    tri(ctx,tex,a,b,c); tri(ctx,tex,a,c,d);
+  }
+}
+function tri(ctx,tex,p0,p1,p2){
+  // expand destination triangle slightly to avoid hairline seams
+  const cx=(p0.dx+p1.dx+p2.dx)/3, cy=(p0.dy+p1.dy+p2.dy)/3, k=0.6;
+  const e=p=>({x:p.dx+(p.dx-cx===0?0:Math.sign(p.dx-cx))*k,
+               y:p.dy+(p.dy-cy===0?0:Math.sign(p.dy-cy))*k});
+  const q0=e(p0),q1=e(p1),q2=e(p2);
+  ctx.save();
+  ctx.beginPath();
+  ctx.moveTo(q0.x,q0.y); ctx.lineTo(q1.x,q1.y); ctx.lineTo(q2.x,q2.y); ctx.closePath();
+  ctx.clip();
+  // affine mapping src(p*.sx,sy) -> dst(p*.dx,dy)
+  const x0=p0.sx,y0=p0.sy,x1=p1.sx,y1=p1.sy,x2=p2.sx,y2=p2.sy;
+  const u0=p0.dx,v0=p0.dy,u1=p1.dx,v1=p1.dy,u2=p2.dx,v2=p2.dy;
+  const den=x0*(y1-y2)-x1*(y0-y2)+x2*(y0-y1);
+  if(Math.abs(den)<1e-6){ ctx.restore(); return; }
+  const a=(u0*(y1-y2)-u1*(y0-y2)+u2*(y0-y1))/den;
+  const c=(x0*(u1-u2)-x1*(u0-u2)+x2*(u0-u1))/den;
+  const e2=(x0*(y1*u2-y2*u1)-x1*(y0*u2-y2*u0)+x2*(y0*u1-y1*u0))/den;
+  const b2=(v0*(y1-y2)-v1*(y0-y2)+v2*(y0-y1))/den;
+  const d2=(x0*(v1-v2)-x1*(v0-v2)+x2*(v0-v1))/den;
+  const f2=(x0*(y1*v2-y2*v1)-x1*(y0*v2-y2*v0)+x2*(y0*v1-y1*v0))/den;
+  ctx.setTransform(a,b2,c,d2,e2,f2);
+  ctx.drawImage(tex,0,0);
+  ctx.setTransform(1,0,0,1,0,0);
+  ctx.restore();
+}
+
+// ---- effects (target ctx, quad in natural coords) ----
+function pathQuad(ctx,q){ ctx.beginPath(); ctx.moveTo(q[0].x,q[0].y);
+  for(let i=1;i<4;i++) ctx.lineTo(q[i].x,q[i].y); ctx.closePath(); }
+
+function fxBar(ctx,q){ ctx.save(); pathQuad(ctx,q); ctx.fillStyle="#080808"; ctx.fill(); ctx.restore(); }
+
+function fxBlur(ctx,q,src){
+  const tmp=document.createElement("canvas"); tmp.width=NW; tmp.height=NH;
+  const t=tmp.getContext("2d"); t.filter=`blur(${blurAmt}px)`; t.drawImage(src,0,0);
+  ctx.save(); pathQuad(ctx,q); ctx.clip(); ctx.drawImage(tmp,0,0); ctx.restore();
+}
+
+function fxPlate(ctx,q){
+  // adopt the white tone of the covered region as the plate base color
+  let bg=null;
+  if(lightAdapt>0 && !tpl.plateBg){
+    const L=regionLight(q,6,2);
+    if(L){ const base=[244,245,243];
+      bg=`rgb(${base.map((b,i)=>Math.round(b+(L.ref[i]-b)*lightAdapt)).join(",")})`; }
+  }
+  let tex=buildPlate(plateText, q, tpl, bg), quad=q, rad=tex.height*0.09;
+  if(holderOn){ const h=buildHolder(tex,q); tex=h.tex; quad=h.quad; rad=h.rad; }
+  if(wearAmt>0) applyWear(tex);
+  if(lightAdapt>0) applyLighting(tex,quad);
+  if(wearAmt>0||lightAdapt>0){
+    // effects composite over the transparent corners; re-mask to shape
+    const g=tex.getContext("2d");
+    g.save(); g.globalCompositeOperation="destination-in";
+    roundRect(g,0,0,tex.width,tex.height,rad); g.fill(); g.restore();
+  }
+  drawWarped(ctx, soften(tex), quad);
+}
+
+// plastic holder frame around the plate with dealer/website print on the
+// bottom bar; the expanded quad is extrapolated through the plate homography
+// so the frame stays perspective-correct around the user's quad
+function buildHolder(plate,q){
+  const W=plate.width, Hh=plate.height;
+  const ms=Math.round(Hh*0.055), mt=ms, mb=Math.round(Hh*0.26);
+  const w2=W+2*ms, h2=Hh+mt+mb;
+  const c=document.createElement("canvas"); c.width=w2; c.height=h2;
+  const g=c.getContext("2d"), rad=Hh*0.10;
+  const body=g.createLinearGradient(0,0,0,h2);
+  body.addColorStop(0,"#2b2e31"); body.addColorStop(0.5,"#1b1d1f"); body.addColorStop(1,"#232527");
+  g.fillStyle=body; roundRect(g,0,0,w2,h2,rad); g.fill();
+  // subtle plastic sheen on the upper edge
+  g.strokeStyle="rgba(255,255,255,0.10)"; g.lineWidth=Math.max(1.5,Hh*0.012);
+  roundRect(g,g.lineWidth,g.lineWidth,w2-2*g.lineWidth,h2-2*g.lineWidth,rad*0.9); g.stroke();
+  // recess shadow behind the plate
+  g.save(); g.shadowColor="rgba(0,0,0,0.55)"; g.shadowBlur=Hh*0.05;
+  g.fillStyle="#0c0d0e"; roundRect(g,ms-Hh*0.015,mt-Hh*0.015,W+Hh*0.03,Hh+Hh*0.03,Hh*0.09); g.fill();
+  g.restore();
+  g.drawImage(plate,ms,mt);
+  const txt=(holderText||"").trim();
+  if(txt){
+    g.textAlign="center"; g.textBaseline="alphabetic";
+    const setF=px=>{ g.font=`600 ${px}px system-ui,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif`;
+      try{ g.letterSpacing=`${px*0.04}px`; }catch(e){} };
+    // caps fill the bar with just a thin margin; measured cap height, not em
+    let capTarget=mb*0.66;
+    setF(100);
+    const cap100=g.measureText("MH").actualBoundingBoxAscent||72;
+    let fs=capTarget*100/cap100;
+    setF(fs);
+    const maxw=w2*0.92, tw=g.measureText(txt).width;
+    if(tw>maxw){ const k=maxw/tw; fs*=k; capTarget*=k; setF(fs); }
+    g.fillStyle="#fafcff";
+    g.fillText(txt, w2/2, mt+Hh+mb*0.5+capTarget*0.5);
+    try{ g.letterSpacing="0px"; }catch(e){}
+  }
+  const Hm=solveHomography([{x:0,y:0},{x:W,y:0},{x:W,y:Hh},{x:0,y:Hh}],q);
+  const quad=[[-ms,-mt],[W+ms,-mt],[W+ms,Hh+mb],[-ms,Hh+mb]]
+    .map(([x,y])=>{ const [dx,dy]=applyH(Hm,x,y); return {x:dx,y:dy}; });
+  return {tex:c, quad, rad};
+}
+
+// sample the covered photo region on a texture-space grid; bright-percentile
+// blocks pick the plate background and ignore the dark original glyphs
+function regionLight(q,GX,GY){
+  const xs=q.map(p=>p.x), ys=q.map(p=>p.y);
+  const bx=Math.max(0,Math.floor(Math.min(...xs))), by=Math.max(0,Math.floor(Math.min(...ys)));
+  const bw=Math.min(NW,Math.ceil(Math.max(...xs)))-bx, bh=Math.min(NH,Math.ceil(Math.max(...ys)))-by;
+  if(bw<4||bh<4) return null;
+  const SW=144, SH=Math.max(12,Math.min(144,Math.round(SW*bh/bw)));
+  const sc=document.createElement("canvas"); sc.width=SW; sc.height=SH;
+  const sg=sc.getContext("2d");
+  sg.drawImage(doc,bx,by,bw,bh,0,0,SW,SH);
+  const px=sg.getImageData(0,0,SW,SH).data;
+  const Hm=solveHomography([{x:0,y:0},{x:1,y:0},{x:1,y:1},{x:0,y:1}],q);
+  const cells=[];
+  for(let j=0;j<=GY;j++) for(let i=0;i<=GX;i++){
+    const [ix,iy]=applyH(Hm,i/GX,j/GY);
+    const cx=(ix-bx)/bw*SW, cy=(iy-by)/bh*SH;
+    const R=2, block=[];
+    for(let dy=-R;dy<=R;dy++) for(let dx=-R;dx<=R;dx++){
+      const sx=Math.max(0,Math.min(SW-1,Math.round(cx+dx))), sy=Math.max(0,Math.min(SH-1,Math.round(cy+dy)));
+      const o=(sy*SW+sx)*4; block.push([px[o],px[o+1],px[o+2],px[o]+2*px[o+1]+px[o+2]]);
+    }
+    block.sort((a,b)=>a[3]-b[3]);
+    cells.push(block[Math.floor(block.length*0.8)]);
+  }
+  const ref=[0,1,2].map(c=>{ const v=cells.map(s=>s[c]).sort((a,b)=>a-b);
+    return Math.max(40, v[Math.floor(v.length*0.92)]); });
+  return {cells, ref, GX, GY};
+}
+
+// match plate lighting to the photo: normalize the sampled grid to its white
+// point and multiply the gradient back onto the texture. coarse grid on
+// purpose so only the light falloff carries over, not the old surface detail
+function applyLighting(tex,q){
+  const L=regionLight(q,18,5);
+  if(!L) return;
+  const {cells,ref,GX,GY}=L;
+  const lm=document.createElement("canvas"); lm.width=GX+1; lm.height=GY+1;
+  const lg=lm.getContext("2d"), li=lg.createImageData(GX+1,GY+1);
+  cells.forEach((s,k)=>{
+    for(let c=0;c<3;c++){
+      let f=Math.min(1,Math.max(0.35,s[c]/ref[c]));
+      f=1+(f-1)*lightAdapt;
+      li.data[k*4+c]=Math.round(f*255);
+    }
+    li.data[k*4+3]=255;
+  });
+  lg.putImageData(li,0,0);
+  const g=tex.getContext("2d");
+  g.save(); g.globalCompositeOperation="multiply"; g.imageSmoothingQuality="high";
+  g.drawImage(lm,0,0,tex.width,tex.height); g.restore();
+}
+
+// subtle grime, grain and a contrast lift so the plate doesn't read as a sticker
+function applyWear(tex){
+  const W=tex.width, Hh=tex.height, g=tex.getContext("2d");
+  const rnd=mulberry32(7);
+  g.save();
+  // mute the fresh white a little
+  g.fillStyle=`rgba(148,146,142,${0.10*wearAmt})`; g.fillRect(0,0,W,Hh);
+  // dirt patches, heavier towards edges and bottom
+  g.globalCompositeOperation="multiply";
+  const n=3+Math.round(7*wearAmt);
+  for(let i=0;i<n;i++){
+    const dx=rnd()*W, dy=Hh*(rnd()<0.7?0.5+rnd()*0.5:rnd()*0.5), dr=Hh*(0.25+rnd()*0.6);
+    const a=(0.04+rnd()*0.09)*wearAmt;
+    const rg=g.createRadialGradient(dx,dy,0,dx,dy,dr);
+    rg.addColorStop(0,`rgba(96,88,74,${a})`); rg.addColorStop(1,"rgba(96,88,74,0)");
+    g.fillStyle=rg; g.fillRect(dx-dr,dy-dr,dr*2,dr*2);
+  }
+  // grime along the frame
+  g.strokeStyle=`rgba(70,64,55,${0.22*wearAmt})`;
+  g.lineWidth=Hh*0.07; g.filter=`blur(${Hh*0.035}px)`;
+  roundRect(g,Hh*0.05,Hh*0.05,W-Hh*0.10,Hh-Hh*0.10,Hh*0.09); g.stroke();
+  g.filter="none";
+  // grain
+  g.globalCompositeOperation="overlay"; g.globalAlpha=0.35*wearAmt;
+  g.imageSmoothingEnabled=false;
+  g.drawImage(grainTile(rnd),0,0,W,Hh);
+  g.restore();
+}
+let grainC=null;
+function grainTile(rnd){
+  if(grainC) return grainC;
+  const c=document.createElement("canvas"); c.width=512; c.height=128;
+  const cg=c.getContext("2d"), id=cg.createImageData(512,128);
+  for(let i=0;i<id.data.length;i+=4){
+    const v=128+(rnd()-0.5)*56|0;
+    id.data[i]=id.data[i+1]=id.data[i+2]=v; id.data[i+3]=255;
+  }
+  cg.putImageData(id,0,0); grainC=c; return c;
+}
+// tiny defocus so the render matches photo sharpness and edges lose the cut-out look
+function soften(tex){
+  const r=tex.width*(0.0010+0.0016*wearAmt);
+  const c=document.createElement("canvas"); c.width=tex.width; c.height=tex.height;
+  const g=c.getContext("2d"); g.filter=`blur(${r}px)`; g.drawImage(tex,0,0);
+  return c;
+}
+// deterministic prng so grime doesn't flicker between renders
+function mulberry32(a){ return function(){ a|=0; a=a+0x6D2B79F5|0;
+  let t=Math.imul(a^a>>>15,1|a); t=t+Math.imul(t^t>>>7,61|t)^t;
+  return ((t^t>>>14)>>>0)/4294967296; }; }
+
+// build a plate texture sized from the quad, styled by template
+function buildPlate(text, q, t, bgOverride){
+  const wpx=Math.hypot(q[1].x-q[0].x,q[1].y-q[0].y);
+  const W=Math.max(600,Math.min(2600,Math.round(wpx*2)));
+  const H=Math.round(W*110/520);
+  const c=document.createElement("canvas"); c.width=W; c.height=H;
+  const g=c.getContext("2d");
+  const r=H*0.09;
+  // body
+  g.fillStyle=bgOverride||t.plateBg||"#f4f5f3"; roundRect(g,0,0,W,H,r); g.fill();
+  g.lineWidth=Math.max(2,H*0.035); g.strokeStyle="#111";
+  roundRect(g,g.lineWidth/2,g.lineWidth/2,W-g.lineWidth,H-g.lineWidth,r); g.stroke();
+  // embossed rim: soft highlight just inside the border
+  const bl=g.lineWidth;
+  g.lineWidth=Math.max(1,H*0.014); g.strokeStyle="rgba(255,255,255,0.30)";
+  roundRect(g,bl*1.55,bl*1.55,W-3.1*bl,H-3.1*bl,r*0.75); g.stroke();
+
+  // EU band (blue) with country code; real width is 45mm on a 110mm plate
+  const band=H*0.41;
+  g.save(); roundRect(g,0,0,band,H,r); g.clip();
+  g.fillStyle="#003399"; g.fillRect(0,0,band,H); g.restore();
+  g.fillStyle="#ffcc00";
+  const scx=band/2, scy=H*0.30, sr=band*0.32;
+  g.beginPath();
+  for(let i=0;i<12;i++){ const a=-Math.PI/2+i*Math.PI/6;
+    star(g,scx+Math.cos(a)*sr,scy+Math.sin(a)*sr,band*0.085,band*0.038,5); }
+  g.fill();
+  // country letters, auto-fit
+  g.fillStyle="#fff"; g.textAlign="center"; g.textBaseline="middle";
+  let cfs=H*0.22;
+  g.font=`700 ${cfs}px "Arial Narrow",Arial,sans-serif`;
+  const cw=g.measureText(t.country).width, maxw=band*0.74;
+  if(cw>maxw){ cfs*=maxw/cw; g.font=`700 ${cfs}px "Arial Narrow",Arial,sans-serif`; }
+  g.fillText(t.country, scx, H*0.78);
+
+  // optional yellow expiry band on the right (Kurzzeitkennzeichen)
+  let rightEdge = W - H*0.10;
+  const isDE = t.country==="D";
+  if(t.yellowBand){
+    const sw=H*0.42, sx=W-sw;
+    g.save(); roundRect(g,0,0,W,H,r); g.clip();
+    g.fillStyle="#f4c400"; g.fillRect(sx,0,sw,H);
+    g.strokeStyle="#111"; g.lineWidth=H*0.02;
+    g.beginPath(); g.moveTo(sx,0); g.lineTo(sx,H); g.stroke(); g.restore();
+    g.fillStyle="#111"; g.textAlign="center"; g.textBaseline="middle";
+    g.font=`800 ${H*0.26}px "Arial Narrow",Arial,sans-serif`;
+    ["12","04","26"].forEach((d,i)=> g.fillText(d, sx+sw/2, H*(0.24+i*0.26)));
+    rightEdge = sx - H*0.06;
+  } else if(isDE && seasonOn){
+    // Saison: two stacked months on the right, black on white
+    const sw=H*0.42, sx=rightEdge-sw;
+    g.fillStyle="#111"; g.textAlign="center"; g.textBaseline="middle";
+    g.font=`800 ${H*0.30}px "Arial Narrow",Arial,sans-serif`;
+    g.fillText(pad2(seasonFrom), sx+sw/2, H*0.29);
+    g.fillText(pad2(seasonTo),   sx+sw/2, H*0.71);
+    g.lineWidth=H*0.028; g.strokeStyle="#111";
+    g.beginPath(); g.moveTo(sx+sw*0.18,H*0.5); g.lineTo(sx+sw*0.82,H*0.5); g.stroke();
+    rightEdge = sx - H*0.04;
+  }
+
+  // registration text + seals
+  const parts=(text||"").trim().split(/\s+/).filter(Boolean);
+  const x0=band+H*0.10, areaW=rightEdge-x0;
+  let feFam="FE-Mittelschrift";
+  const setFont=px=>{
+    g.font = isDE ? `${px}px "${feFam}","Arial Narrow",Arial,sans-serif`
+                  : `800 ${px}px "Arial Narrow","Helvetica Neue",Arial,sans-serif`;
+    try{ g.letterSpacing = isDE ? "0px" : `${px*0.05}px`; }catch(e){}
+  };
+  g.fillStyle=t.textColor||"#111"; g.textBaseline="alphabetic";
+  // size by visible cap height (real glyphs are 75mm on a 110mm plate), not
+  // by em size — fonts leave very different headroom in the em box
+  const capTarget=H*(isDE?0.68:0.60);
+  setFont(100);
+  const cap100=g.measureText("H").actualBoundingBoxAscent||72;
+  const fs=capTarget*100/cap100;
+  setFont(fs);
+
+  // stempelplakette 45mm; slot is one seal diameter
+  let sealR = isDE ? H*0.205 : 0;
+  let sealSlot = sealR*2;
+  const gap = fs*0.14;
+  const first=parts[0]||"", rest=parts.slice(1).join(" ");
+  let wFirst=first?g.measureText(first).width:0;
+  let wRest=rest?g.measureText(rest).width:0;
+  let sSpace=(sealSlot&&first)?(gap+sealSlot):0;
+  let total=wFirst+sSpace+(rest?gap+wRest:0);
+  // real plates switch to the narrow Engschrift before shrinking
+  if(isDE && total>areaW){
+    feFam="FE-Engschrift"; setFont(fs);
+    wFirst=first?g.measureText(first).width:0; wRest=rest?g.measureText(rest).width:0;
+    total=wFirst+sSpace+(rest?gap+wRest:0);
+  }
+  let sc=1; if(total>areaW) sc=areaW/total;
+  if(sc<1){ setFont(fs*sc); wFirst=first?g.measureText(first).width:0; wRest=rest?g.measureText(rest).width:0; }
+  // seals never shrink, only the type does
+  const sR=sealR, sSlot=sealSlot, sGap=gap*sc;
+  sSpace=(sSlot&&first)?(sGap+sSlot):0;
+  total=wFirst+sSpace+(rest?sGap+wRest:0);
+  let cx=x0+Math.max(0,(areaW-total)/2);
+  // alphabetic baseline so the caps sit optically centered
+  const midY=H*0.5+capTarget*sc/2;
+  // embossed glyphs: highlight above, shadow below, face on top
+  const emboss=(str,x,y)=>{
+    const d=Math.max(1,H*0.012);
+    g.fillStyle="rgba(255,255,255,0.55)"; g.fillText(str,x-d*0.6,y-d);
+    g.fillStyle="rgba(0,0,0,0.35)"; g.fillText(str,x+d*0.6,y+d);
+    g.fillStyle=t.textColor||"#111"; g.fillText(str,x,y);
+  };
+  g.textAlign="left";
+  if(first){ emboss(first,cx,midY); cx+=wFirst+sGap; }
+  if(sSlot&&first){
+    const scx=cx+sSlot/2;
+    // seals keep their fzv mounting spot: stempel in the lower half, HU
+    // (35mm) above it on rear plates only — never vertically centered
+    drawStempel(g, scx, H*0.62, sR);
+    if(isDE && plateSide==="rear") drawHU(g, scx, H*0.28, H*0.16, huMM, huYY);
+    cx+=sSlot+sGap;
+  }
+  if(rest){ setFont(fs*sc); emboss(rest,cx,midY); }
+  try{ g.letterSpacing="0px"; }catch(e){}
+  return c;
+}
+function pad2(v){ v=String(v).trim(); return v.length<2?("0"+v).slice(-2):v.slice(0,2); }
+
+// Stempelplakette (Zulassungssiegel): Landeswappen-Siegel, vorn + hinten
+function drawStempel(g,cx,cy,r){
+  g.save();
+  g.beginPath(); g.arc(cx,cy,r,0,7); g.fillStyle="#eef0f2"; g.fill();
+  g.lineWidth=r*0.30; g.strokeStyle="#1f7a3d";           // farbiger Siegelring
+  g.beginPath(); g.arc(cx,cy,r*0.85,0,7); g.stroke();
+  g.lineWidth=r*0.05; g.strokeStyle="#0c4d26";
+  g.beginPath(); g.arc(cx,cy,r*0.985,0,7); g.stroke();
+  g.beginPath(); g.arc(cx,cy,r*0.68,0,7); g.stroke();
+  // tiny arc lettering hint (top + bottom)
+  g.fillStyle="#eef0f2";
+  for(let i=0;i<11;i++){ const a=-2.2+i*0.4; dot(g,cx+Math.cos(a)*r*0.85,cy+Math.sin(a)*r*0.85,r*0.05); }
+  for(let i=0;i<9;i++){ const a=0.95+i*0.4; dot(g,cx+Math.cos(a)*r*0.85,cy+Math.sin(a)*r*0.85,r*0.05); }
+  // Wappen-Andeutung (Schild)
+  g.fillStyle="#0c4d26";
+  const sw=r*0.46, sh=r*0.58, ty=cy-sh*0.42;
+  g.beginPath(); g.moveTo(cx-sw/2,ty); g.lineTo(cx+sw/2,ty);
+  g.lineTo(cx+sw/2,ty+sh*0.5);
+  g.quadraticCurveTo(cx+sw/2,ty+sh, cx,ty+sh);
+  g.quadraticCurveTo(cx-sw/2,ty+sh, cx-sw/2,ty+sh*0.5);
+  g.closePath(); g.fill();
+  g.restore();
+}
+function dot(g,x,y,rr){ g.beginPath(); g.arc(x,y,rr,0,7); g.fill(); }
+
+// HU-Plakette (TÜV): rund, farbig nach Jahr, nur hinten, oberhalb der Stempelplakette
+function drawHU(g,cx,cy,r,mm,yy){
+  g.save();
+  g.beginPath(); g.arc(cx,cy,r,0,7); g.fillStyle=huColor(yy); g.fill();
+  g.lineWidth=r*0.07; g.strokeStyle="#111"; g.beginPath(); g.arc(cx,cy,r*0.95,0,7); g.stroke();
+  // Stundenstriche
+  g.strokeStyle="#111"; g.lineWidth=r*0.05;
+  for(let i=0;i<12;i++){ const a=i*Math.PI/6;
+    g.beginPath(); g.moveTo(cx+Math.cos(a)*r*0.88,cy+Math.sin(a)*r*0.88);
+    g.lineTo(cx+Math.cos(a)*r*0.74,cy+Math.sin(a)*r*0.74); g.stroke(); }
+  // schwarzer Monatsbalken am Rand
+  const ma=-Math.PI/2 + ((mm%12))*Math.PI/6;
+  g.lineWidth=r*0.16; g.lineCap="butt";
+  g.beginPath(); g.arc(cx,cy,r*0.82, ma-0.26, ma+0.26); g.stroke();
+  // Jahr (2-stellig) in der Mitte
+  g.fillStyle="#111"; g.textAlign="center"; g.textBaseline="middle";
+  g.font=`800 ${r*0.92}px "Arial Narrow",Arial,sans-serif`;
+  g.fillText(String(yy).slice(-2), cx, cy+r*0.05);
+  // Monat oben
+  g.font=`800 ${r*0.44}px "Arial Narrow",Arial,sans-serif`;
+  g.fillText(String(mm), cx, cy-r*0.56);
+  g.restore();
+}
+// HU-Farbzyklus (6 Jahre): 2026 blau, dann gelb, braun, rosa, grün, orange
+function huColor(yy){
+  const map={0:"#7a5230",1:"#e6a0c6",2:"#3f9a43",3:"#e8842a",4:"#0f63b8",5:"#f2c400"};
+  return map[((yy%6)+6)%6];
+}
+function star(g,cx,cy,ro,ri,pts){
+  g.moveTo(cx,cy-ro);
+  for(let i=0;i<pts*2;i++){ const rr=i%2?ri:ro, a=-Math.PI/2+i*Math.PI/pts;
+    g.lineTo(cx+Math.cos(a)*rr,cy+Math.sin(a)*rr); }
+  g.closePath();
+}
+function roundRect(g,x,y,w,h,r){ g.beginPath();
+  g.moveTo(x+r,y); g.arcTo(x+w,y,x+w,y+h,r); g.arcTo(x+w,y+h,x,y+h,r);
+  g.arcTo(x,y+h,x,y,r); g.arcTo(x,y,x+w,y,r); g.closePath(); }
+
+// ---- rendering ----
+function render(){
+  vctx.setTransform(1,0,0,1,0,0);
+  vctx.clearRect(0,0,NW,NH);
+  vctx.drawImage(doc,0,0);
+  if(points.length===4){
+    if(mode==="bar") fxBar(vctx,points);
+    else if(mode==="blur") fxBlur(vctx,points,doc);
+    else fxPlate(vctx,points);
+  }
+  drawOverlay();
+  updateUI();
+}
+function drawOverlay(){
+  if(points.length===0) return;
+  const s=NW/900;                // scale markers to image size
+  vctx.save();
+  vctx.lineWidth=Math.max(1.4,2*s);
+  vctx.strokeStyle="rgba(46,230,196,.9)";
+  vctx.setLineDash([8*s,6*s]);
+  vctx.beginPath(); vctx.moveTo(points[0].x,points[0].y);
+  for(let i=1;i<points.length;i++) vctx.lineTo(points[i].x,points[i].y);
+  if(points.length===4) vctx.closePath();
+  vctx.stroke(); vctx.setLineDash([]);
+  // quad center to push labels radially outward, clear of the selection
+  const gcx=points.reduce((a,p)=>a+p.x,0)/points.length;
+  const gcy=points.reduce((a,p)=>a+p.y,0)/points.length;
+  points.forEach((p,i)=>{
+    const R=16*s, active=i===dragIndex;
+    if(active){ vctx.beginPath(); vctx.arc(p.x,p.y,R*1.7,0,7);
+      vctx.fillStyle="rgba(46,230,196,.16)"; vctx.fill(); }
+    // thin, semi-transparent ring — no fill, so the photo stays visible
+    vctx.beginPath(); vctx.arc(p.x,p.y,R,0,7);
+    vctx.lineWidth=2.2*s; vctx.strokeStyle="rgba(5,20,17,.30)"; vctx.stroke();
+    vctx.lineWidth=1*s; vctx.strokeStyle=active?"rgba(255,255,255,.9)":"rgba(46,230,196,.8)"; vctx.stroke();
+    // fine crosshair pinpointing the corner
+    const xr=R*0.5;
+    const cross=()=>{ vctx.beginPath();
+      vctx.moveTo(p.x-xr,p.y-xr); vctx.lineTo(p.x+xr,p.y+xr);
+      vctx.moveTo(p.x+xr,p.y-xr); vctx.lineTo(p.x-xr,p.y+xr); vctx.stroke(); };
+    vctx.lineCap="round";
+    vctx.lineWidth=1.8*s; vctx.strokeStyle="rgba(5,20,17,.30)"; cross();
+    vctx.lineWidth=0.8*s; vctx.strokeStyle=active?"rgba(255,255,255,.95)":"rgba(46,230,196,.9)"; cross();
+    vctx.lineCap="butt";
+    // index sits outside the ring, away from center
+    const dx=p.x-gcx, dy=p.y-gcy, dl=Math.hypot(dx,dy)||1;
+    const lx=p.x+dx/dl*R*1.7, ly=p.y+dy/dl*R*1.7;
+    vctx.font=`700 ${11*s}px system-ui`;
+    vctx.textAlign="center"; vctx.textBaseline="middle";
+    vctx.lineWidth=2.6*s; vctx.strokeStyle="rgba(5,20,17,.55)";
+    vctx.strokeText(String(i+1),lx,ly);
+    vctx.fillStyle="rgba(255,255,255,.85)"; vctx.fillText(String(i+1),lx,ly);
+  });
+  vctx.restore();
+}
+function scheduleRender(){ if(rafPending)return; rafPending=true;
+  requestAnimationFrame(()=>{ rafPending=false; render(); }); }
+
+// ---- pointer handling ----
+function evtPt(e){
+  const r=view.getBoundingClientRect();
+  return { x:(e.clientX-r.left)*(view.width/r.width),
+           y:(e.clientY-r.top)*(view.height/r.height) };
+}
+function nearIndex(p){
+  const R=(26*NW/900); let best=-1,bd=R*R;   // generous grab radius
+  points.forEach((q,i)=>{ const d=(q.x-p.x)**2+(q.y-p.y)**2; if(d<bd){bd=d;best=i;} });
+  return best;
+}
+view.addEventListener("pointerdown",e=>{
+  if(!NW) return; e.preventDefault(); view.setPointerCapture(e.pointerId);
+  const p=evtPt(e), hit=nearIndex(p);
+  if(hit>=0){ dragIndex=hit; }                       // grab existing point anytime
+  else if(points.length<4){ points.push(p); dragIndex=points.length-1; }
+  view.style.cursor="grabbing";
+  scheduleRender();
+});
+view.addEventListener("pointermove",e=>{
+  if(dragIndex>=0){ const p=evtPt(e);
+    points[dragIndex].x=Math.max(0,Math.min(NW,p.x));
+    points[dragIndex].y=Math.max(0,Math.min(NH,p.y));
+    scheduleRender(); return; }
+  // hover feedback
+  if(!NW) return;
+  const over=nearIndex(evtPt(e))>=0;
+  view.style.cursor = over ? "grab" : (points.length<4 ? "crosshair" : "default");
+});
+const endDrag=e=>{ dragIndex=-1;
+  view.style.cursor = (NW && nearIndex(evtPt(e))>=0) ? "grab" : (points.length<4?"crosshair":"default");
+  scheduleRender(); };
+view.addEventListener("pointerup",endDrag);
+view.addEventListener("pointercancel",endDrag);
+
+// ---- bake / history ----
+function snapshot(){ const c=document.createElement("canvas"); c.width=NW; c.height=NH;
+  c.getContext("2d").drawImage(doc,0,0); history.push(c); if(history.length>15) history.shift(); }
+function apply(){
+  if(points.length!==4) return;
+  snapshot();
+  if(mode==="bar") fxBar(dctx,points);
+  else if(mode==="blur") fxBlur(dctx,points,doc);
+  else fxPlate(dctx,points);
+  points=[]; scheduleRender();
+}
+function undo(){ if(!history.length) return; const c=history.pop();
+  dctx.clearRect(0,0,NW,NH); dctx.drawImage(c,0,0); scheduleRender(); }
+
+// ---- UI wiring ----
+const modesEl=$("#modes"), plateField=$("#plateField"), blurField=$("#blurField");
+modesEl.addEventListener("click",e=>{ const b=e.target.closest("button"); if(!b)return;
+  mode=b.dataset.mode;
+  [...modesEl.children].forEach(x=>x.classList.toggle("on",x===b));
+  plateField.style.display = mode==="plate"?"flex":"none";
+  blurField.style.display = mode==="blur"?"flex":"none";
+  if(mode==="plate") updatePlateControls();
+  scheduleRender();
+});
+// populate template dropdown
+const tplSel=$("#tpl");
+TEMPLATES.forEach(t=>{ const o=document.createElement("option"); o.value=t.id; o.textContent=t.name; tplSel.appendChild(o); });
+tplSel.addEventListener("change",e=>{ tpl=TEMPLATES.find(t=>t.id===e.target.value)||TEMPLATES[0];
+  updatePlateControls(); if(mode==="plate")scheduleRender(); });
+
+function updatePlateControls(){
+  const isDE = tpl.country==="D";
+  $("#deExtras").style.display = isDE ? "block":"none";
+  $("#huRow").style.display   = (isDE && plateSide==="rear") ? "flex":"none";
+  $("#seasonRow").style.display = seasonOn ? "flex":"none";
+}
+
+// Schild-Seite (vorne/hinten)
+$("#sideSeg").addEventListener("click",e=>{ const b=e.target.closest("button"); if(!b)return;
+  plateSide=b.dataset.side;
+  [...$("#sideSeg").children].forEach(x=>x.classList.toggle("on",x===b));
+  updatePlateControls(); if(mode==="plate")scheduleRender();
+});
+// HU Monat/Jahr
+$("#huText").addEventListener("input",e=>{
+  const m=e.target.value.split(/[^0-9]+/).filter(Boolean);
+  huMM=Math.min(12,Math.max(1,parseInt(m[0])||12));
+  let y=parseInt(m[1]); if(isNaN(y))y=27; huYY=y<100?2000+y:y;
+  if(mode==="plate")scheduleRender();
+});
+// Saison
+$("#seasonOn").addEventListener("change",e=>{ seasonOn=e.target.checked; updatePlateControls(); if(mode==="plate")scheduleRender(); });
+$("#seasonFrom").addEventListener("input",e=>{ seasonFrom=e.target.value; if(mode==="plate")scheduleRender(); });
+$("#seasonTo").addEventListener("input",e=>{ seasonTo=e.target.value; if(mode==="plate")scheduleRender(); });
+
+$("#plateText").addEventListener("input",e=>{ plateText=e.target.value; if(mode==="plate")scheduleRender(); });
+$("#holderOn").addEventListener("change",e=>{ holderOn=e.target.checked;
+  $("#holderRow").style.display=holderOn?"flex":"none"; if(mode==="plate")scheduleRender(); });
+$("#holderText").addEventListener("input",e=>{ holderText=e.target.value; if(mode==="plate")scheduleRender(); });
+$("#light").addEventListener("input",e=>{ lightAdapt=e.target.value/100; $("#lightVal").textContent=e.target.value; if(mode==="plate")scheduleRender(); });
+$("#wear").addEventListener("input",e=>{ wearAmt=e.target.value/100; $("#wearVal").textContent=e.target.value; if(mode==="plate")scheduleRender(); });
+$("#blur").addEventListener("input",e=>{ blurAmt=+e.target.value; $("#blurVal").textContent=blurAmt; if(mode==="blur")scheduleRender(); });
+
+$("#apply").addEventListener("click",apply);
+$("#discard").addEventListener("click",()=>{ points=[]; scheduleRender(); });
+$("#undo").addEventListener("click",undo);
+$("#reset").addEventListener("click",()=>{ while(history.length) undo(); });
+$("#download").addEventListener("click",()=>{
+  doc.toBlob(b=>{ const a=$("#dl"); a.href=URL.createObjectURL(b);
+    a.download="kennzeichen-anonym.jpg"; a.click();
+    setTimeout(()=>URL.revokeObjectURL(a.href),4000); },"image/jpeg",0.95);
+});
+
+document.addEventListener("keydown",e=>{
+  if(e.key==="Enter"&&points.length===4){ apply(); }
+  else if(e.key==="Escape"){ points=[]; scheduleRender(); }
+  else if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==="z"){ e.preventDefault(); undo(); }
+});
+
+function updateUI(){
+  const has4=points.length===4;
+  $("#apply").disabled=!has4;
+  $("#discard").disabled=points.length===0;
+  $("#undo").disabled=history.length===0;
+  $("#reset").disabled=history.length===0;
+  $("#download").disabled=!NW;
+  const hint=$("#hint");
+  if(!NW){ hint.style.display="none"; }
+  else if(points.length<4){
+    hint.style.display="block";
+    hint.innerHTML=`Punkt <b>${points.length+1}/4</b> setzen · <b>${ORDER[points.length]}</b> des Schilds` +
+      (points.length?` · gesetzte Punkte frei ziehbar`:``);
+  } else {
+    hint.style.display="block";
+    hint.innerHTML=`Alle 4 Ecken frei ziehbar · <b>Enter</b> = anwenden`;
+  }
+  const st=$("#status");
+  st.innerHTML = `<span class="dot">●</span> ${NW?`${NW}×${NH}px`:"kein Bild"} · `
+    + `${history.length} Bereich${history.length===1?"":"e"} gesetzt`
+    + (points.length&&points.length<4?` · ${points.length}/4 Punkte`:"");
+}
+
+// ---- loading ----
+function loadImage(img){
+  NW=img.naturalWidth; NH=img.naturalHeight;
+  doc.width=NW; doc.height=NH; view.width=NW; view.height=NH;
+  dctx.drawImage(img,0,0);
+  points=[]; history.length=0;
+  view.style.display="block"; $("#drop").style.display="none";
+  $("#dims").textContent=`${NW}×${NH}px`;
+  scheduleRender();
+}
+function handleFile(f){ if(!f||!f.type.startsWith("image/"))return;
+  const img=new Image(); img.onload=()=>loadImage(img);
+  img.src=URL.createObjectURL(f); }
+$("#file").addEventListener("change",e=>handleFile(e.target.files[0]));
+
+const stage=$("#stage"), drop=$("#drop");
+["dragenter","dragover"].forEach(ev=>stage.addEventListener(ev,e=>{e.preventDefault();drop.classList.add("hot");}));
+["dragleave","drop"].forEach(ev=>stage.addEventListener(ev,e=>{e.preventDefault();
+  if(ev==="dragleave"&&e.relatedTarget&&stage.contains(e.relatedTarget))return;
+  drop.classList.remove("hot");}));
+stage.addEventListener("drop",e=>{ if(e.dataTransfer.files[0]) handleFile(e.dataTransfer.files[0]); });
+window.addEventListener("paste",e=>{ const it=[...(e.clipboardData?.items||[])].find(i=>i.type.startsWith("image/"));
+  if(it) handleFile(it.getAsFile()); });
