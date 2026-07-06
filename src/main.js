@@ -13,11 +13,18 @@ Promise.all([
 
 // ---- state ----
 const view = $("#view"), vctx = view.getContext("2d");
+const stage = $("#stage");
 const doc = document.createElement("canvas"), dctx = doc.getContext("2d");
 let NW=0, NH=0;                 // natural dimensions
 let points = [];               // current quad points in natural coords [{x,y}]
 let dragIndex = -1;
 let hoverIndex = -1;
+// view transform (css) for zoom/pan — lets you place points precisely on mobile
+let zoom=1, panX=0, panY=0;
+const pointers=new Map();      // active pointer id -> client {x,y}
+let pinch=null;                // {dist,midX,midY} while two fingers are down
+let panning=false;             // single-pointer drag on empty space pans the view
+let downClient=null;           // press origin in client coords (tap vs pan/place)
 const ORDER = ["oben-links","oben-rechts","unten-rechts","unten-links"];
 let mode = "plate";
 let blurAmt = 26;
@@ -502,7 +509,8 @@ function render(){
 }
 function drawOverlay(){
   if(points.length===0) return;
-  const s=NW/900;                // scale markers to image size
+  // markers keep a constant screen size regardless of zoom or image resolution
+  const s=1.35*NW/(view.getBoundingClientRect().width||NW);
   vctx.save();
   vctx.lineWidth=Math.max(1.4,2*s);
   vctx.strokeStyle="rgba(46,230,196,.9)";
@@ -549,6 +557,31 @@ function drawOverlay(){
 function scheduleRender(){ if(rafPending)return; rafPending=true;
   requestAnimationFrame(()=>{ rafPending=false; render(); }); }
 
+// ---- zoom / pan ----
+// getBoundingClientRect already reflects the css transform, so evtPt maps
+// client coords straight back to canvas pixels regardless of zoom/pan
+function applyView(){ view.style.transform=`translate(${panX}px,${panY}px) scale(${zoom})`; }
+const clampZoom=z=>Math.max(1,Math.min(20,z));
+function clampPan(){
+  // allow panning any part of the zoomed image to the stage center; the range
+  // grows with zoom so you can reach the edges at high magnification
+  const s=stage.getBoundingClientRect();
+  const scaledW=view.offsetWidth*zoom, scaledH=view.offsetHeight*zoom;
+  const mx=Math.max(s.width*0.5, scaledW*0.5), my=Math.max(s.height*0.5, scaledH*0.5);
+  panX=Math.max(-mx,Math.min(mx,panX)); panY=Math.max(-my,Math.min(my,panY));
+}
+function resetView(){ zoom=1; panX=0; panY=0; applyView(); }
+// zoom by factor keeping the point (cx,cy) in client coords fixed
+function zoomAt(factor,cx,cy){
+  const r=view.getBoundingClientRect();
+  const cenX=r.left+r.width/2, cenY=r.top+r.height/2;
+  const nz=clampZoom(zoom*factor), f=nz/zoom;
+  if(f===1) return;
+  panX+=(cx-cenX)*(1-f); panY+=(cy-cenY)*(1-f);
+  zoom=nz; clampPan(); applyView();
+}
+function zoomAtCenter(f){ const s=stage.getBoundingClientRect(); zoomAt(f,s.left+s.width/2,s.top+s.height/2); }
+
 // ---- pointer handling ----
 function evtPt(e){
   const r=view.getBoundingClientRect();
@@ -556,38 +589,90 @@ function evtPt(e){
            y:(e.clientY-r.top)*(view.height/r.height) };
 }
 function nearIndex(p){
-  const R=(26*NW/900); let best=-1,bd=R*R;   // generous grab radius
+  const R=28*NW/(view.getBoundingClientRect().width||NW); let best=-1,bd=R*R; // grab radius constant in screen px
   points.forEach((q,i)=>{ const d=(q.x-p.x)**2+(q.y-p.y)**2; if(d<bd){bd=d;best=i;} });
   return best;
 }
+function startPinch(){
+  const [a,b]=[...pointers.values()];
+  pinch={ dist:Math.hypot(b.x-a.x,b.y-a.y)||1, midX:(a.x+b.x)/2, midY:(a.y+b.y)/2 };
+}
+const PAN_THRESH=8;            // client px before a drag counts as pan, not a tap
 view.addEventListener("pointerdown",e=>{
   if(!NW) return; e.preventDefault(); view.setPointerCapture(e.pointerId);
+  pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});
+  if(pointers.size===2){
+    dragIndex=-1; hoverIndex=-1; panning=false; downClient=null;
+    startPinch(); scheduleRender(); return;
+  }
+  if(pointers.size>2) return;
   const p=evtPt(e), hit=nearIndex(p);
-  if(hit>=0){ dragIndex=hit; }                       // grab existing point anytime
-  else if(points.length<4){ points.push(p); dragIndex=points.length-1; }
-  view.style.cursor="grabbing";
+  panning=false; downClient={x:e.clientX,y:e.clientY};
+  if(hit>=0){ dragIndex=hit; view.style.cursor="grabbing"; }  // grab existing point
+  else { dragIndex=-1; }        // empty space: tap places a point, drag pans
   scheduleRender();
 });
 view.addEventListener("pointermove",e=>{
+  const prev=pointers.get(e.pointerId);
+  if(prev) pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});
+  if(pinch && pointers.size>=2){
+    const [a,b]=[...pointers.values()];
+    const dist=Math.hypot(b.x-a.x,b.y-a.y)||1, midX=(a.x+b.x)/2, midY=(a.y+b.y)/2;
+    const r=view.getBoundingClientRect();
+    const cenX=r.left+r.width/2, cenY=r.top+r.height/2;
+    const nz=clampZoom(zoom*(dist/pinch.dist)), f=nz/zoom;
+    // zoom around the finger midpoint plus pan following its movement
+    panX+=(midX-cenX)*(1-f)+(midX-pinch.midX);
+    panY+=(midY-cenY)*(1-f)+(midY-pinch.midY);
+    zoom=nz; pinch={dist,midX,midY}; clampPan(); applyView(); return;
+  }
   if(dragIndex>=0){ const p=evtPt(e);
     points[dragIndex].x=Math.max(0,Math.min(NW,p.x));
     points[dragIndex].y=Math.max(0,Math.min(NH,p.y));
     scheduleRender(); return; }
-  // hover feedback
+  // single pointer on empty space: pan once past the tap threshold
+  if(prev && pointers.size===1 && downClient){
+    if(!panning && zoom>1 && Math.hypot(e.clientX-downClient.x,e.clientY-downClient.y)>PAN_THRESH){
+      panning=true; view.style.cursor="grabbing";
+    }
+    if(panning){ panX+=e.clientX-prev.x; panY+=e.clientY-prev.y; clampPan(); applyView(); }
+    return;
+  }
+  // hover feedback (mouse, no button held)
   if(!NW) return;
   const hi=nearIndex(evtPt(e));
   if(hi!==hoverIndex){ hoverIndex=hi; scheduleRender(); }
-  view.style.cursor = hi>=0 ? "grab" : (points.length<4 ? "crosshair" : "default");
+  view.style.cursor = hi>=0 ? "grab" : (points.length<4 ? "crosshair" : (zoom>1?"grab":"default"));
 });
 view.addEventListener("pointerleave",()=>{
-  if(hoverIndex!==-1){ hoverIndex=-1; scheduleRender(); }
+  if(pointers.size===0 && hoverIndex!==-1){ hoverIndex=-1; scheduleRender(); }
 });
-const endDrag=e=>{ dragIndex=-1;
-  hoverIndex = NW ? nearIndex(evtPt(e)) : -1;
-  view.style.cursor = hoverIndex>=0 ? "grab" : (points.length<4?"crosshair":"default");
-  scheduleRender(); };
+const endDrag=e=>{
+  pointers.delete(e.pointerId);
+  if(pointers.size<2) pinch=null;
+  if(pointers.size===0){
+    // a tap on empty space (no pan, no point grabbed) places a corner
+    if(dragIndex<0 && !panning && downClient && NW){
+      const p=evtPt(e);
+      if(nearIndex(p)<0 && points.length<4) points.push(p);
+    }
+    dragIndex=-1; panning=false; downClient=null;
+    hoverIndex = NW ? nearIndex(evtPt(e)) : -1;
+    view.style.cursor = hoverIndex>=0 ? "grab" : (points.length<4?"crosshair":(zoom>1?"grab":"default"));
+    scheduleRender();
+  }
+};
 view.addEventListener("pointerup",endDrag);
 view.addEventListener("pointercancel",endDrag);
+// suppress the long-press "save image" callout — downloading is via the button
+view.addEventListener("contextmenu",e=>e.preventDefault());
+view.addEventListener("wheel",e=>{
+  if(!NW) return; e.preventDefault();
+  zoomAt(e.deltaY<0?1.15:1/1.15, e.clientX, e.clientY);
+},{passive:false});
+$("#zoomIn").addEventListener("click",()=>zoomAtCenter(1.4));
+$("#zoomOut").addEventListener("click",()=>zoomAtCenter(1/1.4));
+$("#zoomFit").addEventListener("click",resetView);
 
 // ---- bake / history ----
 function snapshot(){ const c=document.createElement("canvas"); c.width=NW; c.height=NH;
@@ -698,6 +783,8 @@ function loadImage(img){
   dctx.drawImage(img,0,0);
   points=[]; history.length=0;
   view.style.display="block"; $("#drop").style.display="none";
+  $("#zoomctl").style.display="flex";
+  resetView();
   $("#dims").textContent=`${NW}×${NH}px`;
   scheduleRender();
 }
@@ -706,7 +793,7 @@ function handleFile(f){ if(!f||!f.type.startsWith("image/"))return;
   img.src=URL.createObjectURL(f); }
 $("#file").addEventListener("change",e=>handleFile(e.target.files[0]));
 
-const stage=$("#stage"), drop=$("#drop");
+const drop=$("#drop");
 ["dragenter","dragover"].forEach(ev=>stage.addEventListener(ev,e=>{e.preventDefault();drop.classList.add("hot");}));
 ["dragleave","drop"].forEach(ev=>stage.addEventListener(ev,e=>{e.preventDefault();
   if(ev==="dragleave"&&e.relatedTarget&&stage.contains(e.relatedTarget))return;
