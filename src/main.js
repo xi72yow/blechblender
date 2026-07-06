@@ -1,4 +1,6 @@
 import "./style.css";
+import { initTour } from "./tour.js";
+import demoUrl from "./assets/demo.jpg";
 import feMtlUrl from "./assets/fonts/GL-Nummernschild-Mtl.ttf";
 import feEngUrl from "./assets/fonts/GL-Nummernschild-Eng.ttf";
 
@@ -19,7 +21,7 @@ let NW=0, NH=0;                 // natural dimensions
 let points = [];               // current quad points in natural coords [{x,y}]
 let dragIndex = -1;
 let hoverIndex = -1;
-// view transform (css) for zoom/pan — lets you place points precisely on mobile
+// view transform (css) for zoom/pan; lets you place points precisely on mobile
 let zoom=1, panX=0, panY=0;
 const pointers=new Map();      // active pointer id -> client {x,y}
 let pinch=null;                // {dist,midX,midY} while two fingers are down
@@ -372,7 +374,7 @@ function buildPlate(text, q, t, bgOverride){
   };
   g.fillStyle=t.textColor||"#111"; g.textBaseline="alphabetic";
   // size by visible cap height (real glyphs are 75mm on a 110mm plate), not
-  // by em size — fonts leave very different headroom in the em box
+  // by em size; fonts leave very different headroom in the em box
   const capTarget=H*(isDE?0.68:0.60);
   setFont(100);
   const cap100=g.measureText("H").actualBoundingBoxAscent||72;
@@ -415,7 +417,7 @@ function buildPlate(text, q, t, bgOverride){
   if(sSlot&&first){
     const scx=cx+sSlot/2;
     // seals keep their fzv mounting spot: stempel in the lower half, HU
-    // (35mm) above it on rear plates only — never vertically centered. on
+    // (35mm) above it on rear plates only; never vertically centered. on
     // rear the stempel drops further to leave a clear gap below the HU
     if(isDE && plateSide==="rear"){
       drawHU(g, scx, H*0.26, H*0.15, huMM, huYY);
@@ -528,7 +530,7 @@ function drawOverlay(){
     const hot=active||hover, R=hot?R0*1.2:R0;
     if(hot){ vctx.beginPath(); vctx.arc(p.x,p.y,R*1.7,0,7);
       vctx.fillStyle=active?"rgba(46,230,196,.20)":"rgba(46,230,196,.12)"; vctx.fill(); }
-    // thin, semi-transparent ring — no fill, so the photo stays visible
+    // thin, semi-transparent ring; no fill, so the photo stays visible
     vctx.beginPath(); vctx.arc(p.x,p.y,R,0,7);
     vctx.lineWidth=2.2*s; vctx.strokeStyle="rgba(5,20,17,.30)"; vctx.stroke();
     vctx.lineWidth=(hot?1.4:1)*s;
@@ -664,7 +666,7 @@ const endDrag=e=>{
 };
 view.addEventListener("pointerup",endDrag);
 view.addEventListener("pointercancel",endDrag);
-// suppress the long-press "save image" callout — downloading is via the button
+// suppress the long-press "save image" callout; downloading is via the button
 view.addEventListener("contextmenu",e=>e.preventDefault());
 view.addEventListener("wheel",e=>{
   if(!NW) return; e.preventDefault();
@@ -801,3 +803,90 @@ const drop=$("#drop");
 stage.addEventListener("drop",e=>{ if(e.dataTransfer.files[0]) handleFile(e.dataTransfer.files[0]); });
 window.addEventListener("paste",e=>{ const it=[...(e.clipboardData?.items||[])].find(i=>i.type.startsWith("image/"));
   if(it) handleFile(it.getAsFile()); });
+
+// ---- guided tour bridge ----
+// the tour drives a demo image + point animation through this small api so it
+// can teach the core interaction without touching a user's own image
+// --- tunable demo values (normalized 0..1) ---
+const DEMO_QUAD=[[0.074,0.552],[0.194,0.549],[0.196,0.598],[0.075,0.602]];
+const DEMO_FOCUS={zoom:5, cx:0.135, cy:0.575};   // zoom + center the demo homes in on
+// ---------------------------------------------
+let demoTimers=[], demoCycle=0;
+const clearDemoAnim=()=>{ demoTimers.forEach(clearTimeout); demoTimers=[]; };
+const demoPts=()=>DEMO_QUAD.map(([u,v])=>({x:u*NW,y:v*NH}));
+function tourLoadDemo(){
+  return new Promise(res=>{
+    const img=new Image();
+    img.onload=()=>{ loadImage(img); res(); };
+    img.onerror=res; img.src=demoUrl;
+  });
+}
+// smoothly move a normalized image point to the stage center at a given zoom
+function tourFocus(){
+  const {zoom:z,cx,cy}=DEMO_FOCUS;
+  view.classList.add("tour-zooming");
+  zoom=z; panX=-(cx-0.5)*view.offsetWidth*z; panY=-(cy-0.5)*view.offsetHeight*z;
+  clampPan(); applyView();
+  demoTimers.push(setTimeout(()=>view.classList.remove("tour-zooming"),550));
+}
+function tourReset(){
+  view.classList.add("tour-zooming");
+  resetView();
+  demoTimers.push(setTimeout(()=>view.classList.remove("tour-zooming"),550));
+}
+function tourShowPoints(kind){
+  clearDemoAnim();
+  if(!NW) return;
+  if(kind==="none"){ points=[]; tourReset(); scheduleRender(); return; }
+  tourFocus();                       // zoom onto the plate so it's readable on mobile
+  if(kind==="all"){ points=demoPts(); scheduleRender(); return; }
+  loopCorners();                     // repeat while the step stays active
+}
+// ease a corner from its current spot to a target over dur ms (start captured
+// on the first frame so it works within the scheduled timeline)
+function tweenTo(i,target,startMs,dur){
+  const n=Math.max(1,Math.round(dur/40)); let from=null;
+  for(let f=0;f<=n;f++) demoTimers.push(setTimeout(()=>{
+    if(points.length<4) return;
+    if(f===0) from={x:points[i].x,y:points[i].y};
+    if(!from) return;
+    const t=f/n, e=t<0.5?2*t*t:1-Math.pow(-2*t+2,2)/2;   // easeInOut
+    points[i]={x:from.x+(target.x-from.x)*e, y:from.y+(target.y-from.y)*e};
+    scheduleRender();
+  },startMs+f*40));
+}
+// a point pushed radially outward from the quad center
+function outward(i,k){
+  const q=demoPts(), cx=(q[0].x+q[1].x+q[2].x+q[3].x)/4, cy=(q[0].y+q[1].y+q[2].y+q[3].y)/4;
+  const dx=q[i].x-cx, dy=q[i].y-cy, dl=Math.hypot(dx,dy)||1;
+  return {x:q[i].x+dx/dl*NW*k, y:q[i].y+dy/dl*NW*k};
+}
+// one cycle: place corners, drag one corner out and leave it, drag another out,
+// then move both back onto the plate. rotating which corners move each cycle
+// keeps it varied and shows every corner is freely draggable
+function loopCorners(){
+  const q=demoPts();
+  const A=demoCycle%4, B=(demoCycle+2)%4; demoCycle++;   // two opposite corners, rotating
+  points=[]; scheduleRender();
+  let t=350;
+  q.forEach((p,i)=>demoTimers.push(setTimeout(()=>{ points.push({x:p.x,y:p.y}); scheduleRender(); },t+i*440)));
+  t+=4*440+550;
+  tweenTo(A, outward(A,0.028), t, 550); t+=550+750;      // drag A out, leave it
+  tweenTo(B, outward(B,0.028), t, 550); t+=550+900;      // then drag B out, leave it
+  tweenTo(A, q[A], t, 500); tweenTo(B, q[B], t, 500); t+=500+950;   // both snap back
+  demoTimers.push(setTimeout(loopCorners, t));           // loop
+}
+function tourClearDemo(){
+  clearDemoAnim();
+  NW=0; NH=0; points=[]; history.length=0;
+  view.style.display="none"; $("#drop").style.display="";
+  $("#zoomctl").style.display="none";
+  $("#dims").textContent="kein Bild geladen";
+  resetView(); scheduleRender();
+}
+initTour({
+  hasImage:()=>NW>0,
+  loadDemo:tourLoadDemo,
+  showPoints:tourShowPoints,
+  clearDemo:tourClearDemo,
+});
