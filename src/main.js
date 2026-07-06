@@ -407,9 +407,14 @@ function buildPlate(text, q, t, bgOverride){
   if(sSlot&&first){
     const scx=cx+sSlot/2;
     // seals keep their fzv mounting spot: stempel in the lower half, HU
-    // (35mm) above it on rear plates only — never vertically centered
-    drawStempel(g, scx, H*0.62, sR);
-    if(isDE && plateSide==="rear") drawHU(g, scx, H*0.28, H*0.16, huMM, huYY);
+    // (35mm) above it on rear plates only — never vertically centered. on
+    // rear the stempel drops further to leave a clear gap below the HU
+    if(isDE && plateSide==="rear"){
+      drawHU(g, scx, H*0.26, H*0.15, huMM, huYY);
+      drawStempel(g, scx, H*0.67, sR);
+    } else {
+      drawStempel(g, scx, H*0.62, sR);
+    }
     cx+=sSlot+sGap;
   }
   if(rest){ setFont(fs*sc); emboss(rest,cx,midY); }
