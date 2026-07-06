@@ -4,6 +4,8 @@ Browser-based license plate retouching. Drop in a photo, mark the four corners
 of a plate and replace it with a black bar, a blur or a realistic dummy plate —
 all client-side, the image never leaves your machine.
 
+**Live demo: [blechblender.reinke.ing](https://blechblender.reinke.ing/)**
+
 ![Screenshot](docs/screenshot.jpg)
 
 ## Features
