@@ -20,7 +20,48 @@ header h1{
   font-size:15px;margin:0;font-weight:650;letter-spacing:.14em;text-transform:uppercase;
 }
 header .sub{font-size:12px;color:var(--muted);font-family:var(--mono)}
+.help-btn{
+  margin-left:auto;align-self:center;flex:none;
+  width:26px;height:26px;border-radius:50%;
+  background:var(--panel2);border:1px solid var(--line);color:var(--muted);
+  font-size:14px;font-weight:700;line-height:1;cursor:pointer;
+  display:flex;align-items:center;justify-content:center;transition:.12s;
+}
+.help-btn:hover{border-color:var(--accent);color:var(--accent)}
 .wrap{flex:1;display:flex;gap:0;min-height:0}
+
+/* Guided tour */
+.tour-overlay{position:fixed;inset:0;z-index:100}
+.tour-spot{
+  position:fixed;border-radius:10px;border:2px solid var(--accent);
+  box-shadow:0 0 0 9999px rgba(0,0,0,.62),0 0 0 4px rgba(46,230,196,.25);
+  transition:left .25s ease,top .25s ease,width .25s ease,height .25s ease;
+  pointer-events:none;
+}
+.tour-pop{
+  position:fixed;z-index:101;width:308px;max-width:calc(100vw - 24px);
+  background:var(--panel);border:1px solid var(--line);border-radius:12px;
+  padding:16px 16px 14px;box-shadow:0 16px 48px rgba(0,0,0,.55);
+}
+.tour-x{
+  position:absolute;top:10px;right:10px;width:24px;height:24px;border:0;
+  background:transparent;color:var(--muted);font-size:20px;line-height:1;cursor:pointer;
+}
+.tour-x:hover{color:var(--ink)}
+.tour-step{font-family:var(--mono);font-size:11px;color:var(--accent);letter-spacing:.08em}
+.tour-title{margin:6px 0 8px;font-size:16px;font-weight:650;color:var(--ink)}
+.tour-text{margin:0;font-size:13.5px;line-height:1.5;color:var(--muted)}
+.tour-text b{color:var(--ink);font-weight:600}
+.tour-nav{display:flex;align-items:center;gap:8px;margin-top:16px}
+.tour-nav button{
+  border:1px solid var(--line);background:var(--panel2);color:var(--ink);
+  padding:8px 14px;border-radius:8px;font-size:13px;font-weight:600;cursor:pointer;transition:.12s;
+}
+.tour-nav button:hover{border-color:#3a4150}
+.tour-skip{margin-right:auto;background:transparent!important;border-color:transparent!important;color:var(--muted)!important}
+.tour-skip:hover{color:var(--ink)!important}
+.tour-next{background:var(--accent)!important;color:var(--accent-ink)!important;border-color:var(--accent)!important}
+.tour-next:hover{filter:brightness(1.05)}
 
 /* Stage */
 .stage{
@@ -36,6 +77,7 @@ header .sub{font-size:12px;color:var(--muted);font-family:var(--mono)}
   transform-origin:center center;will-change:transform;
   -webkit-touch-callout:none;-webkit-user-select:none;user-select:none;
 }
+#view.tour-zooming{transition:transform .5s ease}
 .zoomctl{
   position:absolute;right:14px;bottom:14px;z-index:5;display:none;
   flex-direction:column;gap:6px;
@@ -72,6 +114,13 @@ header .sub{font-size:12px;color:var(--muted);font-family:var(--mono)}
   white-space:nowrap;pointer-events:none;backdrop-filter:blur(6px);display:none;
 }
 .hint b{color:var(--accent);font-weight:600}
+/* on phones the hint would overflow as a nowrap pill; let it wrap full-width */
+@media (max-width:600px){
+  .hint{
+    left:10px;right:64px;transform:none;white-space:normal;   /* clear the zoom buttons */
+    border-radius:12px;text-align:center;font-size:12px;line-height:1.45;bottom:10px;
+  }
+}
 
 /* Panel */
 .panel{
