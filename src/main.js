@@ -17,6 +17,7 @@ const doc = document.createElement("canvas"), dctx = doc.getContext("2d");
 let NW=0, NH=0;                 // natural dimensions
 let points = [];               // current quad points in natural coords [{x,y}]
 let dragIndex = -1;
+let hoverIndex = -1;
 const ORDER = ["oben-links","oben-rechts","unten-rechts","unten-links"];
 let mode = "plate";
 let blurAmt = 26;
@@ -513,14 +514,17 @@ function drawOverlay(){
   // quad center to push labels radially outward, clear of the selection
   const gcx=points.reduce((a,p)=>a+p.x,0)/points.length;
   const gcy=points.reduce((a,p)=>a+p.y,0)/points.length;
+  const R0=12*s;
   points.forEach((p,i)=>{
-    const R=16*s, active=i===dragIndex;
-    if(active){ vctx.beginPath(); vctx.arc(p.x,p.y,R*1.7,0,7);
-      vctx.fillStyle="rgba(46,230,196,.16)"; vctx.fill(); }
+    const active=i===dragIndex, hover=(dragIndex<0 && i===hoverIndex);
+    const hot=active||hover, R=hot?R0*1.2:R0;
+    if(hot){ vctx.beginPath(); vctx.arc(p.x,p.y,R*1.7,0,7);
+      vctx.fillStyle=active?"rgba(46,230,196,.20)":"rgba(46,230,196,.12)"; vctx.fill(); }
     // thin, semi-transparent ring — no fill, so the photo stays visible
     vctx.beginPath(); vctx.arc(p.x,p.y,R,0,7);
     vctx.lineWidth=2.2*s; vctx.strokeStyle="rgba(5,20,17,.30)"; vctx.stroke();
-    vctx.lineWidth=1*s; vctx.strokeStyle=active?"rgba(255,255,255,.9)":"rgba(46,230,196,.8)"; vctx.stroke();
+    vctx.lineWidth=(hot?1.4:1)*s;
+    vctx.strokeStyle=active?"rgba(255,255,255,.95)":hover?"#fff":"rgba(46,230,196,.8)"; vctx.stroke();
     // fine crosshair pinpointing the corner
     const xr=R*0.5;
     const cross=()=>{ vctx.beginPath();
@@ -528,7 +532,8 @@ function drawOverlay(){
       vctx.moveTo(p.x+xr,p.y-xr); vctx.lineTo(p.x-xr,p.y+xr); vctx.stroke(); };
     vctx.lineCap="round";
     vctx.lineWidth=1.8*s; vctx.strokeStyle="rgba(5,20,17,.30)"; cross();
-    vctx.lineWidth=0.8*s; vctx.strokeStyle=active?"rgba(255,255,255,.95)":"rgba(46,230,196,.9)"; cross();
+    vctx.lineWidth=(hot?1.1:0.8)*s;
+    vctx.strokeStyle=active?"rgba(255,255,255,.95)":hover?"#fff":"rgba(46,230,196,.9)"; cross();
     vctx.lineCap="butt";
     // index sits outside the ring, away from center
     const dx=p.x-gcx, dy=p.y-gcy, dl=Math.hypot(dx,dy)||1;
@@ -570,11 +575,16 @@ view.addEventListener("pointermove",e=>{
     scheduleRender(); return; }
   // hover feedback
   if(!NW) return;
-  const over=nearIndex(evtPt(e))>=0;
-  view.style.cursor = over ? "grab" : (points.length<4 ? "crosshair" : "default");
+  const hi=nearIndex(evtPt(e));
+  if(hi!==hoverIndex){ hoverIndex=hi; scheduleRender(); }
+  view.style.cursor = hi>=0 ? "grab" : (points.length<4 ? "crosshair" : "default");
+});
+view.addEventListener("pointerleave",()=>{
+  if(hoverIndex!==-1){ hoverIndex=-1; scheduleRender(); }
 });
 const endDrag=e=>{ dragIndex=-1;
-  view.style.cursor = (NW && nearIndex(evtPt(e))>=0) ? "grab" : (points.length<4?"crosshair":"default");
+  hoverIndex = NW ? nearIndex(evtPt(e)) : -1;
+  view.style.cursor = hoverIndex>=0 ? "grab" : (points.length<4?"crosshair":"default");
   scheduleRender(); };
 view.addEventListener("pointerup",endDrag);
 view.addEventListener("pointercancel",endDrag);
