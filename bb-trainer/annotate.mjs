@@ -155,7 +155,7 @@ async function localItems(seen){
   let files = [];
   try { files = (await readdir(INBOX)).filter(f => IMG_EXT.has(extname(f).toLowerCase())); } catch {}
   return files.map(f => ({
-    path: join(INBOX, f), keep: true, meta: { source: "inbox" },
+    path: join(INBOX, f), keep: true, local: true, meta: { source: "inbox" },
     stem: basename(f, extname(f)).replace(/[^\w.-]+/g, "_"),
   })).filter(it => !seen.has(it.stem));
 }
@@ -269,7 +269,7 @@ async function main(){
 
     // optional slider rating for this image (null unless you moved it)
     const rating = await p.evaluate(() => window.__bb.rating && window.__bb.rating()).catch(() => null);
-    if(action === "skip"){ if(!item.keep) await unlink(item.path).catch(() => {});
+    if(action === "skip"){ if(!item.keep || item.local) await unlink(item.path).catch(() => {});
       if(rating != null){ recordRating(item.query, rating); await pushRatings(p); }
       await status(p, "abgelehnt"); console.log("  rejected"); continue; }
 
@@ -278,7 +278,9 @@ async function main(){
     await copyFile(item.path, join(OUT_IMG, item.stem + ext));
     await writeFile(join(OUT_LBL, item.stem + ".txt"), pts.map(poseLabel).join("\n") + "\n");
     await writeFile(join(OUT_IMG, item.stem + ".json"), JSON.stringify({ ...m, query: item.query }) + "\n");   // provenance sidecar
-    if(!item.keep) await unlink(item.path).catch(() => {});
+    // drop the source after processing: online temp, or a now-labelled inbox
+    // original (already copied into dataset above) -> inbox empties as you work it
+    if(!item.keep || item.local) await unlink(item.path).catch(() => {});
     if(rating != null) recordRating(item.query, rating);
     await pushRatings(p);
     saved++;

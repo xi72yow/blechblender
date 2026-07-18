@@ -6,6 +6,7 @@
     "serve:up": "U=${APP_URL:-http://localhost:3000/}; curl -sf -o /dev/null \"$U\" || (cd .. && npm run app:serve); for i in $(seq 1 20); do curl -sf -o /dev/null \"$U\" && break || sleep 0.5; done",
     "label": "npm run serve:up && APP_URL=${APP_URL:-http://localhost:3000/} node annotate.mjs",
     "annotate": "npm run serve:up && APP_URL=${APP_URL:-http://localhost:3000/} node annotate.mjs",
+    "inbox": "node inbox-browser.mjs",
     "review": "REVIEW=1 npm run label",
     "review:flagged": "REVIEW=flagged npm run label",
     "review:suspect": "REVIEW=suspect npm run label",

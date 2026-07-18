@@ -13,6 +13,7 @@
     "app:stop": "podman rm -f bb-serve",
     "image": "cd bb-trainer && npm run image",
     "label": "cd bb-trainer && npm run label",
+    "inbox": "cd bb-trainer && npm run inbox",
     "review": "cd bb-trainer && npm run review",
     "review:flagged": "cd bb-trainer && npm run review:flagged",
     "review:suspect": "cd bb-trainer && npm run review:suspect",

@@ -24,6 +24,10 @@ function getPose(){
 // preload weights so the first detect isn't slow
 export function warmDetector(){ getPose().catch(()=>{}); }
 
+// true once a pose model has loaded; false if none is present (detection is a
+// premium feature not shipped in the public build). the UI gates on this.
+export async function detectorReady(){ return (await getPose()) != null; }
+
 // letterbox src into 640x640 (preserve aspect), return the padded tensor + mapping
 function preprocess(src){
   const w=src.width, h=src.height, scale=Math.min(SIZE/w,SIZE/h);

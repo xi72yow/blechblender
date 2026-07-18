@@ -1,6 +1,6 @@
 import "./style.css";
 import { initTour } from "./tour.js";
-import { detectPlate } from "./detect.js";
+import { detectPlate, detectorReady } from "./detect.js";
 import demoUrl from "./assets/demo.jpg";
 import feMtlUrl from "./assets/fonts/GL-Nummernschild-Mtl.ttf";
 import feEngUrl from "./assets/fonts/GL-Nummernschild-Eng.ttf";
@@ -867,10 +867,38 @@ $("#light").addEventListener("input",e=>{ lightAdapt=e.target.value/100; $("#lig
 $("#wear").addEventListener("input",e=>{ wearAmt=e.target.value/100; $("#wearVal").textContent=e.target.value; if(mode==="plate")scheduleRender(); });
 $("#blur").addEventListener("input",e=>{ blurAmt=+e.target.value; $("#blurVal").textContent=blurAmt; if(mode==="blur")scheduleRender(); });
 
+// detection feature rollout. flip DETECT_PHASE as the product launches; the
+// button text + enabled state follow. NOTE: only "soon" (off) and "free" (open)
+// are enforced today. "limited" (N free uses, account/IP based) and "paid"
+// (premium: presets, saved plate, purchase) are placeholder labels - the usage
+// metering / billing / preset storage behind them is not built yet.
+const DETECT_PHASE = "soon";   // soon | free | limited | paid
+const PHASES = {
+  soon:    { on:false, label:"Erkennung – bald verfügbar",     title:"Automatische Kennzeichen-Erkennung kommt bald" },
+  free:    { on:true,  label:"Kennzeichen automatisch finden", title:"" },
+  limited: { on:true,  label:"Kennzeichen automatisch finden", title:"kostenlos begrenzt nutzbar" },
+  paid:    { on:false, label:"Erkennung – Premium",            title:"Premium-Feature, bitte freischalten" },
+};
+const phaseOn = () => PHASES[DETECT_PHASE].on;
+
 // auto-detect the plate and drop a 4-corner suggestion the user can fine-tune
-let detecting=false;
+let detecting=false, detectorOK=false;   // detectorOK: a pose model has loaded
+// reflect model + phase on the detect button (called on state change, not per-frame,
+// so it never clobbers the transient "Suche…" / result messages autoDetect sets)
+function applyDetectState(){
+  const ad=$("#autodetect");
+  if(detectorOK && phaseOn()){ ad.textContent="Kennzeichen automatisch finden"; ad.removeAttribute("title"); }
+  else { const ph = phaseOn() ? PHASES.soon : PHASES[DETECT_PHASE];   // model missing -> show "soon"
+    ad.textContent=ph.label; ph.title ? ad.title=ph.title : ad.removeAttribute("title"); }
+  updateUI();
+}
 async function autoDetect(){
   if(!NW||detecting) return;
+  // the public app respects the rollout phase; the labelling harness (?annotate)
+  // always detects, it's the internal tool and the model is present locally
+  if(!ANNOTATE && !phaseOn()) return;
+  if(!(await detectorReady())){ detectorOK=false; applyDetectState(); return; }
+  detectorOK=true;
   const btn=$("#autodetect");
   detecting=true; btn.disabled=true; btn.textContent="Suche Kennzeichen…";
   anStatus("Suche Kennzeichen …");
@@ -892,6 +920,9 @@ async function autoDetect(){
   }catch(e){ console.error(e); done("Erkennung fehlgeschlagen"); }
 }
 $("#autodetect").addEventListener("click",autoDetect);
+// set the initial button state; only load a model when the feature is active
+if(phaseOn()) detectorReady().then(ok=>{ detectorOK=ok; applyDetectState(); });
+else applyDetectState();
 $("#apply").addEventListener("click",apply);
 $("#discard").addEventListener("click",()=>{ points=[]; scheduleRender(); });
 $("#undo").addEventListener("click",undo);
@@ -921,7 +952,7 @@ function updateUI(){
   $("#undo").disabled=history.length===0;
   $("#reset").disabled=history.length===0;
   $("#download").disabled=!NW;
-  $("#autodetect").disabled=!NW||detecting;
+  $("#autodetect").disabled = !(detectorOK && phaseOn()) || !NW || detecting;
   const hint=$("#hint");
   if(!NW){ hint.style.display="none"; }
   else if(points.length<4){
