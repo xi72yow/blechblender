@@ -1,0 +1,29 @@
+# Reproducible env for the clean-room from-scratch pose detector. torch +
+# torchvision + onnx + pillow, NO ultralytics (much smaller image, no AGPL dep).
+#
+#   # CPU
+#   podman build -f Containerfile.scratch -t bb-trainer-scratch .
+#   podman run --rm -e DEVICE=cpu -v "$PWD":/work bb-trainer-scratch python train_scratch.py
+#
+#   # GPU (ROCm / AMD, rootless podman) -- same flags as the ultralytics image
+#   podman build --build-arg TORCH_INDEX=https://download.pytorch.org/whl/rocm6.2 \
+#     -f Containerfile.scratch -t bb-trainer-scratch .
+#   podman run --rm --shm-size=8g \
+#     --device /dev/kfd --device /dev/dri \
+#     --userns=keep-id --group-add 993 --group-add 44 \
+#     --security-opt label=disable \
+#     -e HSA_OVERRIDE_GFX_VERSION=11.0.0 -e DEVICE=0 \
+#     -v "$PWD":/work bb-trainer-scratch python train_scratch.py
+#   # GIDs 993 (render) / 44 (video) are host-specific (getent group render|video).
+FROM docker.io/library/python:3.12-slim
+
+ARG TORCH_INDEX=https://download.pytorch.org/whl/cpu
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      libglib2.0-0 libgl1 \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN pip install --no-cache-dir torch torchvision --index-url ${TORCH_INDEX} \
+    && pip install --no-cache-dir onnx pillow numpy
+
+WORKDIR /work

@@ -1,10 +1,17 @@
 import "./style.css";
 import { initTour } from "./tour.js";
+import { detectPlate } from "./detect.js";
 import demoUrl from "./assets/demo.jpg";
 import feMtlUrl from "./assets/fonts/GL-Nummernschild-Mtl.ttf";
 import feEngUrl from "./assets/fonts/GL-Nummernschild-Eng.ttf";
 
 const $ = s => document.querySelector(s);
+
+// /?annotate strips the app to the corner picker + save/skip for the bb-trainer
+// harness: no guided tour, no effect ui
+const ANNOTATE = new URLSearchParams(location.search).has("annotate");
+// post a line to the annotate status bar (no-op outside annotate mode)
+const anStatus = m => { const s=document.getElementById("anStatus"); if(s) s.textContent=m; };
 
 // FE-Schrift (GL-Nummernschild, free license) hosted locally; re-render once ready
 Promise.all([
@@ -19,6 +26,9 @@ const stage = $("#stage");
 const doc = document.createElement("canvas"), dctx = doc.getContext("2d");
 let NW=0, NH=0;                 // natural dimensions
 let points = [];               // current quad points in natural coords [{x,y}]
+let stagedPlates = [];         // annotate: completed quads awaiting save (multi-plate)
+let ratingValue = null;        // annotate: optional slider rating for the current image (0..1) or null
+let anBadge = null, badgeTimer = null, anCountEl = null;   // annotate: found-badge + persistent count chip
 let dragIndex = -1;
 let hoverIndex = -1;
 // view transform (css) for zoom/pan; lets you place points precisely on mobile
@@ -26,6 +36,9 @@ let zoom=1, panX=0, panY=0;
 const pointers=new Map();      // active pointer id -> client {x,y}
 let pinch=null;                // {dist,midX,midY} while two fingers are down
 let panning=false;             // single-pointer drag on empty space pans the view
+let movingQuad=false, moveFrom=null;   // annotate: drag the whole quad as one
+let reselectIdx=-1;            // annotate: staged plate under the press, for tap-to-reselect
+let annoTex=null;              // annotate: offscreen for the transparent plate guide
 let downClient=null;           // press origin in client coords (tap vs pan/place)
 const ORDER = ["oben-links","oben-rechts","unten-rechts","unten-links"];
 let mode = "plate";
@@ -501,13 +514,57 @@ function render(){
   vctx.setTransform(1,0,0,1,0,0);
   vctx.clearRect(0,0,NW,NH);
   vctx.drawImage(doc,0,0);
-  if(points.length===4){
+  if(ANNOTATE){
+    // transparent dummy-plate guide for every plate (staged + the active one if
+    // complete); with the corners right it lines up with the real plate
+    const quads = points.length===4 ? [...stagedPlates, points] : stagedPlates;
+    for(const q of quads) annoPreview(q);
+    drawStaged();
+  }
+  else if(points.length===4){
     if(mode==="bar") fxBar(vctx,points);
     else if(mode==="blur") fxBlur(vctx,points,doc);
     else fxPlate(vctx,points);
   }
   drawOverlay();
+  if(ANNOTATE){ drawStagedArrows(); updateCount(); }
   updateUI();
+}
+// annotate: persistent chip with how many plates are currently placed
+function updateCount(){
+  if(!anCountEl) return;
+  const n=stagedPlates.length+(points.length===4?1:0);
+  anCountEl.textContent = n===1 ? "1 Kennzeichen gesetzt" : `${n} Kennzeichen gesetzt`;
+  anCountEl.classList.toggle("zero", n===0);
+}
+// annotate: transparent plate overlay as an alignment guide (offscreen so the
+// alpha stays uniform regardless of what fxPlate does internally)
+function annoPreview(q){
+  if(q.length!==4) return;
+  const t=annoTex||(annoTex=document.createElement("canvas"));
+  t.width=NW; t.height=NH;
+  const tc=t.getContext("2d"); tc.clearRect(0,0,NW,NH); fxPlate(tc,q);
+  vctx.save(); vctx.globalAlpha=0.3; vctx.drawImage(t,0,0); vctx.restore();
+}
+// annotate: thin dashed outline + number for each already-staged plate
+function drawStaged(){
+  if(!stagedPlates.length) return;
+  const s=1.35*NW/(view.getBoundingClientRect().width||NW);
+  vctx.save();
+  vctx.lineWidth=Math.max(1.2,1.6*s); vctx.strokeStyle="rgba(46,230,196,.55)";
+  vctx.setLineDash([6*s,5*s]);
+  stagedPlates.forEach((q,i)=>{
+    vctx.beginPath(); vctx.moveTo(q[0].x,q[0].y);
+    for(let k=1;k<4;k++) vctx.lineTo(q[k].x,q[k].y);
+    vctx.closePath(); vctx.stroke();
+    const cx=q.reduce((a,p)=>a+p.x,0)/4, cy=q.reduce((a,p)=>a+p.y,0)/4;
+    vctx.setLineDash([]);
+    vctx.font=`700 ${13*s}px system-ui`; vctx.textAlign="center"; vctx.textBaseline="middle";
+    vctx.lineWidth=3*s; vctx.strokeStyle="rgba(5,20,17,.5)"; vctx.strokeText(String(i+1),cx,cy);
+    vctx.fillStyle="rgba(46,230,196,.95)"; vctx.fillText(String(i+1),cx,cy);
+    vctx.setLineDash([6*s,5*s]); vctx.strokeStyle="rgba(46,230,196,.55)";
+  });
+  vctx.restore();
 }
 function drawOverlay(){
   if(points.length===0) return;
@@ -595,6 +652,60 @@ function nearIndex(p){
   points.forEach((q,i)=>{ const d=(q.x-p.x)**2+(q.y-p.y)**2; if(d<bd){bd=d;best=i;} });
   return best;
 }
+// ray-cast point-in-polygon over a 4-point quad (defaults to the active one)
+function insideQuad(pt, quad=points){
+  if(quad.length<4) return false;
+  let inside=false;
+  for(let i=0,j=3;i<4;j=i++){
+    const a=quad[i], b=quad[j];
+    if(((a.y>pt.y)!==(b.y>pt.y)) && (pt.x<(b.x-a.x)*(pt.y-a.y)/(b.y-a.y)+a.x)) inside=!inside;
+  }
+  return inside;
+}
+// annotate: activate a staged plate for editing (swap it with the active quad)
+function reselect(i){
+  const q=stagedPlates[i]; stagedPlates.splice(i,1);
+  if(points.length===4) stagedPlates.push(points);   // stash the current active one
+  points=q;
+  anStatus("Kennzeichen ausgewählt, Ecken anpassen oder Entfernen");
+  scheduleRender();
+}
+// annotate: drop the active quad (reselect a staged one first to delete that)
+function removeActive(){
+  points=[];
+  anStatus(stagedPlates.length ? `${stagedPlates.length} Kennzeichen markiert` : "Kennzeichen entfernt");
+  scheduleRender();
+}
+// annotate: big transient badge with the found count
+function showFound(n){
+  if(!anBadge) return;
+  anBadge.textContent = n ? (n===1 ? "1 Kennzeichen gefunden" : `${n} Kennzeichen gefunden`)
+                          : "kein Kennzeichen gefunden";
+  anBadge.classList.toggle("none", n===0);
+  anBadge.classList.add("show");
+  clearTimeout(badgeTimer); badgeTimer=setTimeout(()=>anBadge.classList.remove("show"), 3200);
+}
+// annotate: bold red arrow over every staged (not currently selected) plate so the
+// ones still to check stay obvious; the active quad being edited gets none
+function drawStagedArrows(){
+  if(!stagedPlates.length) return;
+  const s=NW/(view.getBoundingClientRect().width||NW);   // natural px per screen px
+  const L=82*s, HEAD=24*s, GAP=12*s;
+  vctx.save();
+  vctx.strokeStyle="#ff3b30"; vctx.fillStyle="#ff3b30";
+  vctx.lineWidth=Math.max(5,8*s); vctx.lineCap="round"; vctx.lineJoin="round";
+  for(const q of stagedPlates){
+    const tipX=q.reduce((a,p)=>a+p.x,0)/4, tipY=Math.min(...q.map(p=>p.y))-GAP;
+    const tailX=tipX-L*0.45, tailY=tipY-L;        // come in from the upper-left
+    vctx.beginPath(); vctx.moveTo(tailX,tailY); vctx.lineTo(tipX,tipY); vctx.stroke();
+    const ang=Math.atan2(tipY-tailY, tipX-tailX);
+    vctx.beginPath(); vctx.moveTo(tipX,tipY);
+    vctx.lineTo(tipX-HEAD*Math.cos(ang-0.45), tipY-HEAD*Math.sin(ang-0.45));
+    vctx.lineTo(tipX-HEAD*Math.cos(ang+0.45), tipY-HEAD*Math.sin(ang+0.45));
+    vctx.closePath(); vctx.fill();
+  }
+  vctx.restore();
+}
 function startPinch(){
   const [a,b]=[...pointers.values()];
   pinch={ dist:Math.hypot(b.x-a.x,b.y-a.y)||1, midX:(a.x+b.x)/2, midY:(a.y+b.y)/2 };
@@ -609,8 +720,14 @@ view.addEventListener("pointerdown",e=>{
   }
   if(pointers.size>2) return;
   const p=evtPt(e), hit=nearIndex(p);
-  panning=false; downClient={x:e.clientX,y:e.clientY};
+  panning=false; downClient={x:e.clientX,y:e.clientY}; reselectIdx=-1;
   if(hit>=0){ dragIndex=hit; view.style.cursor="grabbing"; }  // grab existing point
+  else if(ANNOTATE && points.length===4 && insideQuad(p)){
+    movingQuad=true; moveFrom=p; view.style.cursor="grabbing";   // drag the whole plate
+  }
+  else if(ANNOTATE && (reselectIdx=stagedPlates.findIndex(q=>insideQuad(p,q)))>=0){
+    dragIndex=-1; view.style.cursor="pointer";   // tap on a staged plate -> reselect on up
+  }
   else { dragIndex=-1; }        // empty space: tap places a point, drag pans
   scheduleRender();
 });
@@ -632,6 +749,13 @@ view.addEventListener("pointermove",e=>{
     points[dragIndex].x=Math.max(0,Math.min(NW,p.x));
     points[dragIndex].y=Math.max(0,Math.min(NH,p.y));
     scheduleRender(); return; }
+  if(movingQuad){ const p=evtPt(e);
+    // shift all four points together, clamped so none leaves the image
+    const xs=points.map(q=>q.x), ys=points.map(q=>q.y);
+    let dx=Math.max(-Math.min(...xs),Math.min(NW-Math.max(...xs),p.x-moveFrom.x));
+    let dy=Math.max(-Math.min(...ys),Math.min(NH-Math.max(...ys),p.y-moveFrom.y));
+    points.forEach(q=>{ q.x+=dx; q.y+=dy; });
+    moveFrom=p; scheduleRender(); return; }
   // single pointer on empty space: pan once past the tap threshold
   if(prev && pointers.size===1 && downClient){
     if(!panning && zoom>1 && Math.hypot(e.clientX-downClient.x,e.clientY-downClient.y)>PAN_THRESH){
@@ -642,9 +766,12 @@ view.addEventListener("pointermove",e=>{
   }
   // hover feedback (mouse, no button held)
   if(!NW) return;
-  const hi=nearIndex(evtPt(e));
+  const hp=evtPt(e), hi=nearIndex(hp);
   if(hi!==hoverIndex){ hoverIndex=hi; scheduleRender(); }
-  view.style.cursor = hi>=0 ? "grab" : (points.length<4 ? "crosshair" : (zoom>1?"grab":"default"));
+  view.style.cursor = hi>=0 ? "grab"
+    : (ANNOTATE && points.length===4 && insideQuad(hp)) ? "move"
+    : (ANNOTATE && stagedPlates.some(q=>insideQuad(hp,q))) ? "pointer"
+    : (points.length<4 ? "crosshair" : (zoom>1?"grab":"default"));
 });
 view.addEventListener("pointerleave",()=>{
   if(pointers.size===0 && hoverIndex!==-1){ hoverIndex=-1; scheduleRender(); }
@@ -653,12 +780,13 @@ const endDrag=e=>{
   pointers.delete(e.pointerId);
   if(pointers.size<2) pinch=null;
   if(pointers.size===0){
-    // a tap on empty space (no pan, no point grabbed) places a corner
-    if(dragIndex<0 && !panning && downClient && NW){
+    // a tap (no pan, no grab): reselect a staged plate, else place a corner
+    if(dragIndex<0 && !panning && !movingQuad && downClient && NW){
       const p=evtPt(e);
-      if(nearIndex(p)<0 && points.length<4) points.push(p);
+      if(reselectIdx>=0) reselect(reselectIdx);
+      else if(nearIndex(p)<0 && points.length<4) points.push(p);
     }
-    dragIndex=-1; panning=false; downClient=null;
+    dragIndex=-1; panning=false; movingQuad=false; moveFrom=null; downClient=null; reselectIdx=-1;
     hoverIndex = NW ? nearIndex(evtPt(e)) : -1;
     view.style.cursor = hoverIndex>=0 ? "grab" : (points.length<4?"crosshair":(zoom>1?"grab":"default"));
     scheduleRender();
@@ -739,6 +867,31 @@ $("#light").addEventListener("input",e=>{ lightAdapt=e.target.value/100; $("#lig
 $("#wear").addEventListener("input",e=>{ wearAmt=e.target.value/100; $("#wearVal").textContent=e.target.value; if(mode==="plate")scheduleRender(); });
 $("#blur").addEventListener("input",e=>{ blurAmt=+e.target.value; $("#blurVal").textContent=blurAmt; if(mode==="blur")scheduleRender(); });
 
+// auto-detect the plate and drop a 4-corner suggestion the user can fine-tune
+let detecting=false;
+async function autoDetect(){
+  if(!NW||detecting) return;
+  const btn=$("#autodetect");
+  detecting=true; btn.disabled=true; btn.textContent="Suche Kennzeichen…";
+  anStatus("Suche Kennzeichen …");
+  const done=msg=>{ detecting=false; btn.textContent=msg;
+    anStatus(msg==="Kennzeichen automatisch finden" ? "Vorschlag gesetzt, Ecken prüfen" : msg);
+    if(msg!=="Kennzeichen automatisch finden") setTimeout(()=>{ btn.textContent="Kennzeichen automatisch finden"; updateUI(); },2000);
+    else updateUI(); };
+  try{
+    const r=await detectPlate(doc);
+    if(!r||!r.length){ done("Kein Kennzeichen gefunden"); if(ANNOTATE) showFound(0); return; }
+    // first (highest score) becomes the active quad; the rest are staged plates
+    points=r[0].quad.map(p=>({x:p.x,y:p.y}));
+    if(ANNOTATE){
+      stagedPlates=r.slice(1).map(det=>det.quad.map(p=>({x:p.x,y:p.y})));
+      showFound(r.length);
+      anStatus(`${r.length} Kennzeichen gefunden, Ecken prüfen`);
+    }
+    scheduleRender(); done("Kennzeichen automatisch finden");
+  }catch(e){ console.error(e); done("Erkennung fehlgeschlagen"); }
+}
+$("#autodetect").addEventListener("click",autoDetect);
 $("#apply").addEventListener("click",apply);
 $("#discard").addEventListener("click",()=>{ points=[]; scheduleRender(); });
 $("#undo").addEventListener("click",undo);
@@ -750,18 +903,25 @@ $("#download").addEventListener("click",()=>{
 });
 
 document.addEventListener("keydown",e=>{
-  if(e.key==="Enter"&&points.length===4){ apply(); }
+  if(!ANNOTATE&&e.key==="Enter"&&points.length===4){ apply(); }
   else if(e.key==="Escape"){ points=[]; scheduleRender(); }
   else if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==="z"){ e.preventDefault(); undo(); }
 });
 
 function updateUI(){
   const has4=points.length===4;
+  if(ANNOTATE){
+    const sv=$("#anSave"); if(sv) sv.disabled = stagedPlates.length+(has4?1:0)===0;
+    const ad=$("#anAdd"); if(ad) ad.disabled=!has4;
+    const rm=$("#anRemove"); if(rm) rm.disabled = points.length===0;
+    document.querySelectorAll(".answap").forEach(b=>b.disabled=!has4);   // reorder needs a full quad
+  }
   $("#apply").disabled=!has4;
   $("#discard").disabled=points.length===0;
   $("#undo").disabled=history.length===0;
   $("#reset").disabled=history.length===0;
   $("#download").disabled=!NW;
+  $("#autodetect").disabled=!NW||detecting;
   const hint=$("#hint");
   if(!NW){ hint.style.display="none"; }
   else if(points.length<4){
@@ -783,7 +943,9 @@ function loadImage(img){
   NW=img.naturalWidth; NH=img.naturalHeight;
   doc.width=NW; doc.height=NH; view.width=NW; view.height=NH;
   dctx.drawImage(img,0,0);
-  points=[]; history.length=0;
+  points=[]; stagedPlates=[]; history.length=0;
+  if(ANNOTATE){ ratingValue=null; const sl=$("#anRating");
+    if(sl){ sl.value=0; const l=$("#anRateLbl"); if(l) l.textContent="Bewertung (optional)"; } }
   view.style.display="block"; $("#drop").style.display="none";
   $("#zoomctl").style.display="flex";
   resetView();
@@ -791,7 +953,7 @@ function loadImage(img){
   scheduleRender();
 }
 function handleFile(f){ if(!f||!f.type.startsWith("image/"))return;
-  const img=new Image(); img.onload=()=>loadImage(img);
+  const img=new Image(); img.onload=()=>{ loadImage(img); autoDetect(); };  // auto-suggest corners
   img.src=URL.createObjectURL(f); }
 $("#file").addEventListener("change",e=>handleFile(e.target.files[0]));
 
@@ -884,9 +1046,118 @@ function tourClearDemo(){
   $("#dims").textContent="kein Bild geladen";
   resetView(); scheduleRender();
 }
-initTour({
+if(!ANNOTATE) initTour({
   hasImage:()=>NW>0,
   loadDemo:tourLoadDemo,
   showPoints:tourShowPoints,
   clearDemo:tourClearDemo,
 });
+
+// annotation hook for the bb-trainer puppeteer harness: the four corners in
+// normalized image coords (0..1), or null until all four are placed
+window.__bb = {
+  hasImage: () => NW>0,
+  points: () => points.length===4
+    ? points.map(p=>({ x:+(p.x/NW).toFixed(6), y:+(p.y/NH).toFixed(6) }))
+    : null,
+  // every plate as an array of 4 normalized corners (staged + active if complete)
+  quads: () => {
+    const all = points.length===4 ? [...stagedPlates, points] : [...stagedPlates];
+    return all.length
+      ? all.map(q=>q.map(p=>({ x:+(p.x/NW).toFixed(6), y:+(p.y/NH).toFixed(6) })))
+      : null;
+  },
+  // optional per-image slider rating (0..1) or null if you left it untouched
+  rating: () => ratingValue,
+};
+
+// ---- annotation mode ui (bb-trainer) ----
+// a slim action bar over the stage; the harness exposes window.__bbAction and
+// waits, the app owns the buttons + S/D/Q keys (no tour to intercept them)
+if(ANNOTATE){
+  document.body.classList.add("annotate");
+  const bar=document.createElement("div"); bar.className="annobar";
+  bar.innerHTML=
+    `<div class="annorow">`+
+      `<button class="btn" id="anSuggest">Vorschlag</button>`+
+      `<button class="btn" id="anAdd" disabled>+ Kennzeichen <span class="kbd">A</span></button>`+
+      `<button class="btn ghost" id="anRemove" disabled>Entfernen <span class="kbd">Entf</span></button>`+
+      `<button class="btn primary" id="anSave" disabled>Speichern <span class="kbd">S</span></button>`+
+      `<button class="btn ghost" id="anSkip">Überspringen <span class="kbd">D</span></button>`+
+    `</div>`+
+    // reorder the active quad's corners (fix mislabels: 2<->4 / 1<->3 diagonals, or rotate)
+    `<div class="annorow">`+
+      `<span class="anrate-lbl">Ecken:</span>`+
+      `<button class="btn ghost answap" id="anSwap24" disabled title="Ecken 2 und 4 tauschen">2 ↔ 4</button>`+
+      `<button class="btn ghost answap" id="anSwap13" disabled title="Ecken 1 und 3 tauschen">1 ↔ 3</button>`+
+      `<button class="btn ghost answap" id="anRotate" disabled title="alle Ecken durchdrehen">↻ drehen</button>`+
+    `</div>`+
+    `<div class="annorate">`+
+      `<span class="anrate-lbl" id="anRateLbl">Bewertung (optional)</span>`+
+      `<input type="range" id="anRating" min="-100" max="100" value="0" step="10" title="nur wenn richtig gut oder richtig schlecht">`+
+    `</div>`+
+    `<div class="annostatus" id="anStatus">warte auf Bild</div>`;
+  document.body.appendChild(bar);
+  const anHud=document.createElement("div"); anHud.className="anhud"; document.body.appendChild(anHud);
+  anBadge=document.createElement("div"); anBadge.className="anbadge"; anHud.appendChild(anBadge);
+  anCountEl=document.createElement("div"); anCountEl.className="ancount zero";
+  anCountEl.textContent="0 Kennzeichen gesetzt"; anHud.appendChild(anCountEl);
+  // optional slider: only counts when you move it (untouched => no rating)
+  const slider=$("#anRating"), rlbl=$("#anRateLbl");
+  const rateText=v=> v<=-60?"richtig schlecht" : v<=-20?"eher schlecht" : v<20?"neutral" : v<60?"eher gut" : "richtig gut";
+  slider.addEventListener("input",()=>{ const v=+slider.value; ratingValue=(v+100)/200;
+    rlbl.textContent="Bewertung: "+rateText(v); });
+  window.__bbStatus=anStatus;   // let the harness post status too (loading, saved, …)
+  // review mode: preload the stored corners of an already-labelled image so they
+  // can be corrected (first quad active, rest staged). annotate-only mutation hook
+  window.__bbLoad=quads=>{
+    if(!NW||!Array.isArray(quads)||!quads.length) return;
+    const toPx=q=>q.map(p=>({x:p.x*NW,y:p.y*NH}));
+    points=toPx(quads[0]); stagedPlates=quads.slice(1).map(toPx);
+    anStatus(`${quads.length} gespeicherte Ecke(n) geladen, korrigieren`);
+    scheduleRender();
+  };
+
+  // live query ranking: the harness pushes rows [{q,kept,shown,w}] after each
+  // save/skip; better queries bubble up, the bar shows the learned keep-rate
+  const rp=document.createElement("div"); rp.className="anratings";
+  rp.innerHTML=`<div class="anratings-h">Query-Ranking</div><div class="anratings-b">noch keine Daten</div>`;
+  anHud.appendChild(rp);
+  window.__bbRatings=rows=>{
+    const b=rp.querySelector(".anratings-b");
+    if(!rows||!rows.length){ b.textContent="noch keine Daten"; return; }
+    b.innerHTML=rows.map(r=>`<div class="anr-row${r.junk?" junk":""}"><span class="anr-bar" style="width:${Math.round(r.w*100)}%"></span>`+
+      `<span class="anr-q">${r.q}</span><span class="anr-n">${r.n||""}</span></div>`).join("");
+  };
+  // stage the active quad so another plate can be marked on the same image
+  const addPlate=()=>{ if(points.length!==4) return;
+    stagedPlates.push(points.map(p=>({...p}))); points=[];
+    anStatus(`${stagedPlates.length} Kennzeichen markiert, weiteres setzen oder Speichern`);
+    scheduleRender(); };
+  const fire=a=>{ if(a==="save"){ const qs=window.__bb.quads(); if(!qs) return; window.__bbAction?.("save",qs); }
+    else window.__bbAction?.(a,null); };
+  // reorder the active quad's corners in place (mislabel fixes)
+  const swap=(i,j)=>{ if(points.length!==4) return;
+    [points[i],points[j]]=[points[j],points[i]]; anStatus("Ecken getauscht"); scheduleRender(); };
+  const rotate=()=>{ if(points.length!==4) return;
+    points.push(points.shift()); anStatus("Ecken gedreht"); scheduleRender(); };
+  $("#anSuggest").addEventListener("click",autoDetect);
+  $("#anAdd").addEventListener("click",addPlate);
+  $("#anRemove").addEventListener("click",removeActive);
+  $("#anSave").addEventListener("click",()=>fire("save"));
+  $("#anSkip").addEventListener("click",()=>fire("skip"));
+  $("#anSwap24").addEventListener("click",()=>swap(1,3));
+  $("#anSwap13").addEventListener("click",()=>swap(0,2));
+  $("#anRotate").addEventListener("click",rotate);
+  document.addEventListener("keydown",e=>{
+    const k=e.key.toLowerCase();
+    if(k==="a") addPlate();
+    else if(k==="s") fire("save"); else if(k==="d") fire("skip");
+    else if(k==="q") window.__bbAction?.("quit",null);
+    else if(k==="x") swap(1,3);          // quick 2<->4 (the common mislabel)
+    else if(k==="y") swap(0,2);          // 1<->3
+    else if(k==="r") rotate();           // cycle corners
+    else if(k==="backspace"||k==="delete"){ e.preventDefault();   // drop active quad, else last staged
+      if(points.length) removeActive(); else { stagedPlates.pop(); scheduleRender(); } }
+  });
+}

@@ -8,6 +8,7 @@ const PORT = process.env.PORT || 3000;
 const MIME = {
   ".html": "text/html; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
+  ".mjs": "text/javascript; charset=utf-8",
   ".css": "text/css; charset=utf-8",
   ".svg": "image/svg+xml",
   ".png": "image/png",
@@ -17,6 +18,8 @@ const MIME = {
   ".json": "application/json",
   ".woff2": "font/woff2",
   ".ttf": "font/ttf",
+  ".wasm": "application/wasm",
+  ".onnx": "application/octet-stream",
 };
 
 createServer(async (req, res) => {

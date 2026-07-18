@@ -1,0 +1,9 @@
+# YOLOv8-pose dataset: one class "plate" with 4 corner keypoints (tl,tr,br,bl).
+# datasets_dir is set to the bb-trainer folder in train.py, so "dataset" resolves there.
+path: dataset
+train: images
+val: images          # split off a real val set once there are enough samples
+kpt_shape: [4, 3]    # 4 keypoints, each (x, y, visibility)
+flip_idx: [1, 0, 3, 2]   # horizontal flip swaps left<->right corners
+names:
+  0: plate

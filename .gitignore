@@ -1,3 +1,22 @@
 node_modules/
 dist/
 .pnpm-store/
+
+# bb-trainer: keep the pipeline, not the (large / possibly private) data
+bb-trainer/inbox/
+bb-trainer/dataset/images/
+bb-trainer/dataset/labels/
+bb-trainer/dataset/*.cache
+bb-trainer/runs/
+bb-trainer/ratings.json
+bb-trainer/seen.txt
+# bb-trainer: build/run junk (weights, container HOME caches, python cache, shots)
+bb-trainer/*.pt
+bb-trainer/.cache/
+bb-trainer/.config/
+bb-trainer/_shots/
+__pycache__/
+
+# shipped pose model lives in Google Drive (npm run backup / restore), not git,
+# so retrains don't bloat history. detection is pose-only (no box fallback).
+public/plate-pose.onnx

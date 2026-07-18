@@ -185,3 +185,49 @@ input[type=range]{flex:1;accent-color:var(--accent)}
   border-radius:4px;padding:1px 5px;font-size:11px;color:var(--ink)}
 .divider{height:1px;background:var(--line)}
 a.hidden{display:none}
+
+/* annotation mode (/?annotate): hide the panel + tour, add a floating bar */
+body.annotate .panel,
+body.annotate #tourBtn{display:none}
+body.annotate .stage{flex:1}
+.annobar{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);
+  display:flex;flex-direction:column;gap:8px;z-index:60;padding:10px 12px;
+  border-radius:14px;background:rgba(20,23,28,.92);border:1px solid var(--line);
+  box-shadow:0 12px 40px rgba(0,0,0,.5)}
+.annorow{display:flex;gap:10px;justify-content:center;flex-wrap:wrap}
+.annorow .btn{margin:0;white-space:nowrap}
+.annostatus{font-family:var(--mono);font-size:12px;color:var(--muted);
+  text-align:center;min-height:15px}
+.annorate{display:flex;align-items:center;gap:10px;padding:2px 4px}
+.annorate input[type=range]{flex:1;accent-color:var(--accent)}
+.anrate-lbl{font-family:var(--mono);font-size:11px;color:var(--muted);
+  white-space:nowrap;min-width:150px}
+/* HUD frame: a centered 16:9 box so the chips hug the content area, not the
+   window edges (matters on ultrawide / non-16:9 windows). click-through except
+   on the chips themselves */
+.anhud{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);
+  width:min(100vw,calc(100vh*16/9));height:min(100vh,calc(100vw*9/16));
+  pointer-events:none;z-index:60}
+.anratings{position:absolute;top:60px;right:16px;width:236px;pointer-events:auto;
+  background:rgba(20,23,28,.92);border:1px solid var(--line);border-radius:12px;
+  padding:10px 12px;font-family:var(--mono);font-size:11px;color:var(--muted);
+  box-shadow:0 12px 40px rgba(0,0,0,.5)}
+.anratings-h{color:var(--ink);letter-spacing:.06em;margin-bottom:8px;text-transform:uppercase}
+.anr-row{position:relative;display:flex;justify-content:space-between;gap:8px;
+  padding:3px 6px;border-radius:5px;overflow:hidden;white-space:nowrap}
+.anr-bar{position:absolute;inset:0 auto 0 0;background:rgba(46,230,196,.14)}
+.anr-q{position:relative;overflow:hidden;text-overflow:ellipsis}
+.anr-n{position:relative;color:var(--ink);flex:none}
+.anr-row.junk{opacity:.4;text-decoration:line-through}
+.anbadge{position:absolute;top:70px;left:50%;transform:translateX(-50%) translateY(-6px);
+  background:#ff3b30;color:#fff;font-weight:800;font-size:19px;padding:11px 26px;
+  border-radius:999px;z-index:70;opacity:0;pointer-events:none;
+  transition:opacity .18s,transform .18s;box-shadow:0 10px 34px rgba(0,0,0,.55)}
+.anbadge.show{opacity:1;transform:translateX(-50%) translateY(0)}
+.anbadge.none{background:var(--panel2);color:var(--muted);border:1px solid var(--line)}
+/* persistent count of plates currently placed on the image */
+.ancount{position:absolute;top:60px;left:16px;pointer-events:auto;
+  background:rgba(20,23,28,.92);border:1px solid rgba(46,230,196,.5);border-radius:999px;
+  padding:7px 14px;font-family:var(--mono);font-size:12px;font-weight:700;color:#2ee6c4;
+  box-shadow:0 8px 28px rgba(0,0,0,.45)}
+.ancount.zero{color:var(--muted);font-weight:500;border-color:var(--line)}

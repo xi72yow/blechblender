@@ -6,9 +6,34 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "app": "npm run app:build && npm run app:serve",
+    "app:build": "podman run --rm -v $PWD:/app:Z -w /app docker.io/library/node:25-trixie-slim sh -c 'npm i -g pnpm@10 >/dev/null 2>&1 && pnpm install --frozen-lockfile >/dev/null 2>&1 && pnpm exec vite build'",
+    "app:serve": "podman rm -f bb-serve 2>/dev/null; podman run -d --network host -e PORT=3000 --name bb-serve -v $PWD:/app:Z -w /app docker.io/library/node:25-trixie-slim node serve.mjs && echo 'app on http://localhost:3000'",
+    "app:stop": "podman rm -f bb-serve",
+    "image": "cd bb-trainer && npm run image",
+    "label": "cd bb-trainer && npm run label",
+    "review": "cd bb-trainer && npm run review",
+    "review:flagged": "cd bb-trainer && npm run review:flagged",
+    "review:suspect": "cd bb-trainer && npm run review:suspect",
+    "drive:config": "cd bb-trainer && npm run drive:config",
+    "backup": "cd bb-trainer && npm run backup",
+    "restore": "cd bb-trainer && npm run restore",
+    "train": "cd bb-trainer && npm run train",
+    "train:cpu": "cd bb-trainer && npm run train:cpu",
+    "export": "cd bb-trainer && npm run export",
+    "retrain": "cd bb-trainer && npm run retrain",
+    "image:scratch": "cd bb-trainer && npm run image:scratch",
+    "train:scratch": "cd bb-trainer && npm run train:scratch",
+    "train:scratch:cpu": "cd bb-trainer && npm run train:scratch:cpu",
+    "export:scratch": "cd bb-trainer && npm run export:scratch",
+    "retrain:scratch": "cd bb-trainer && npm run retrain:scratch"
+  },
+  "dependencies": {
+    "onnxruntime-web": "^1.20.0"
   },
   "devDependencies": {
-    "vite": "^7.3.0"
+    "vite": "^7.3.0",
+    "vite-plugin-static-copy": "^2.2.0"
   }
 }

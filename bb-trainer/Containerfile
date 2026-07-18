@@ -1,0 +1,36 @@
+# Reproducible training/export env. CPU by default; switch to GPU via the
+# TORCH_INDEX build-arg (the torch wheels bundle the compute runtime, so no
+# CUDA/ROCm base image is needed).
+#
+#   # CPU
+#   podman build -f Containerfile -t bb-trainer .
+#   podman run --rm -v "$PWD":/work bb-trainer python train.py
+#
+#   # GPU (ROCm / AMD, rootless podman) — flags per my-system local-rocm setup
+#   # (RX 7900 XTX / gfx1100; needs the /dev/kfd uaccess udev rule to be in place)
+#   podman build --build-arg TORCH_INDEX=https://download.pytorch.org/whl/rocm6.2 \
+#     -f Containerfile -t bb-trainer .
+#   podman run --rm \
+#     --shm-size=8g \                        # dataloader workers need shared mem
+#     --device /dev/kfd --device /dev/dri \
+#     --userns=keep-id --group-add 993 --group-add 44 \
+#     --security-opt label=disable \
+#     -e HSA_OVERRIDE_GFX_VERSION=11.0.0 -e DEVICE=0 \
+#     -v "$PWD":/work bb-trainer python train.py
+#   # GIDs 993 (render) / 44 (video) are host-specific:
+#   #   getent group render | cut -d: -f3   ;   getent group video | cut -d: -f3
+#
+#   # GPU (CUDA / NVIDIA): TORCH_INDEX=.../whl/cu124 and run with
+#   #   --device nvidia.com/gpu=all  (needs nvidia-container-toolkit)
+FROM docker.io/library/python:3.12-slim
+
+ARG TORCH_INDEX=https://download.pytorch.org/whl/cpu
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      libglib2.0-0 libgl1 \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN pip install --no-cache-dir torch torchvision --index-url ${TORCH_INDEX} \
+    && pip install --no-cache-dir ultralytics onnx onnxslim
+
+WORKDIR /work
