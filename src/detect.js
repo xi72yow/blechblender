@@ -8,15 +8,17 @@ ort.env.wasm.wasmPaths = "/ort/";   // served locally, no external CDN
 ort.env.wasm.numThreads = 1;        // single thread avoids SharedArrayBuffer/COOP-COEP
 
 const SIZE = 640;
-const POSE_CONF = 0.4;   // pose model fires ~0.85 on real plates; this threshold
-                         // drops stray background detections
+const POSE_CONF = 0.5;   // operating point from the val sweep: ~85% precision at
+                         // ~95% recall (0.4 was recall-heavy with more stray boxes)
 const POSE_URL = "/plate-pose.onnx";   // served from public/ (in Drive, not git)
 
 let posePromise=null, poseTried=false;
 function getPose(){
   if(poseTried) return posePromise;
   poseTried=true;
+  const t0=performance.now();
   posePromise = ort.InferenceSession.create(POSE_URL, { executionProviders:["wasm"] })
+    .then(s=>{ globalThis.__bbLog?.("model load", performance.now()-t0); return s; })
     .catch(()=>null);   // no model present -> no auto-suggest, user marks manually
   return posePromise;
 }
@@ -86,16 +88,22 @@ function buildAnchors(){
 // [obj(1), box_ltrb(4), kpt_xy(8)]; obj is sigmoid, kpt are offsets in stride
 // units. corner = anchor center + offset*stride, in training order tl,tr,br,bl.
 // all anchors above CONF are kept (multi-plate), then NMS drops duplicates.
+const FLOOR = 0.1;   // keep low-confidence dets so a UI slider can re-threshold live
+let lastRaw = [];    // decoded dets of the last image, above FLOOR (for refilter)
 async function detectPose(session, src){
+  const tp=performance.now();
   const { tensor, scale, dx, dy }=preprocess(src);
+  globalThis.__bbLog?.("preprocess", performance.now()-tp);
+  const ti=performance.now();
   const out=await session.run({ [session.inputNames[0]]: tensor });
+  globalThis.__bbLog?.("inference", performance.now()-ti);
   const o=out[Object.keys(out)[0]], d=o.data, n=o.dims[2];
   ANCHORS ||= buildAnchors();
   const toX=v=>(v-dx)/scale, toY=v=>(v-dy)/scale;
   const dets=[];
   for(let i=0;i<n;i++){
     const s=d[i];   // channel 0 = obj score
-    if(s<POSE_CONF) continue;
+    if(s<FLOOR) continue;
     const a=ANCHORS[i];
     const quad=[];
     for(let j=0;j<4;j++){
@@ -104,5 +112,10 @@ async function detectPose(session, src){
     }
     dets.push({ quad, score:s });
   }
-  return nms(dets);
+  lastRaw = dets;
+  return nms(dets.filter(x => x.score >= POSE_CONF));
 }
+
+// re-apply a confidence threshold to the last image's detections (no re-inference)
+// -> used by the annotate confidence slider to explore operating points live
+export function refilter(conf){ return nms(lastRaw.filter(x => x.score >= conf)); }

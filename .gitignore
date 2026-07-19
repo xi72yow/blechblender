@@ -23,3 +23,12 @@ public/plate-pose.onnx
 
 # inbox viewer portal browser profile (logins/session)
 bb-trainer/.viewer-profile/
+
+# dedup gate: derived split map (regenerated deterministically by npm run dedup)
+# + review montage + downloaded roboflow harvest source (large, not source)
+bb-trainer/dataset/clusters.json
+bb-trainer/dataset/ATTRIBUTION.md
+bb-trainer/dedup-review.png
+bb-trainer/harvest-review.png
+bb-trainer/roboflow-eu/
+/*.zip

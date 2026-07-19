@@ -22,15 +22,44 @@ fallback stays 0.25). Default recipe (all env-overridable, see below):
 - deterministic 70/30 train/val split by `md5(stem)` (stable across runs, no leak).
 - best checkpoint picked by VAL corner error, early stopping (PATIENCE).
 
-## Honest held-out numbers (187 samples, large + oks)
+## Honest held-out numbers (260 samples, large + oks) + operating point
 
-`corner 3.6% (best) / 4.9% (last-30 avg)`, recall ~90%, **precision ~68%,
-fp/img ~0.45**. The training prints a copy-paste RUN SUMMARY block: BEST (the
-shipped model, a noisy val minimum) plus a LAST-30 average (noise-robust, trust
-that for run-to-run comparison). Progression: small+l1 corner 7.4% -> large+l1
-6.2% -> large+oks 3.6%. Corners are now good; **precision is the open weak spot**
-and is data-limited (49-image val is noisy: prec swung 44-76% within a run), not
-architecture-limited. More labels is the lever, not more model.
+At the shipped **POSE_CONF=0.5**: `corner 3.9%, recall 95%, precision 85%,
+fp/img 0.19` on the held-out val. Corner progression across recipes: small+l1
+7.4% -> large+l1 6.2% -> large+oks 3.6-3.9%.
+
+Key finding: precision is a **threshold choice**, not a model deficiency. The val
+sweep (best model) shows the whole operating curve:
+
+```
+conf  corner recall prec fp/img
+0.30   4.3%   100%   50%  1.09
+0.40   4.0%    98%   70%  0.46
+0.50   3.9%    95%   85%  0.19   <- shipped POSE_CONF
+0.60   3.5%    89%   94%  0.07
+0.70   3.1%    73%   98%  0.01
+```
+
+More data (187 -> 260) pushed RECALL to ~99% (at conf 0.4); that headroom is what
+lets us raise the threshold to 0.5 and still keep 95% recall while getting 85%
+precision. For a redaction tool high recall is the priority (a missed plate is a
+privacy leak; a stray box is dismissed), so 0.5 is the sweet spot. corner ~3% only
+at conf 0.7 (recall 73%, too low) -> real sub-3% corner needs the structural levers
+(pretraining / DFL). The RUN SUMMARY prints this sweep every run; the annotate UI
+has a live confidence slider (detect.js `refilter`, re-thresholds without re-infer).
+
+## Next big lever (not built): CCPD pretraining
+
+Ultralytics' edge is COCO-pose pretraining; our head is trained from scratch
+(only the backbone is ImageNet-pretrained). The analogous, MORE on-task move:
+pretrain the whole detector on **CCPD** (github detectRecog/CCPD, MIT, 250k images
+with plate corners, Chinese plates but identical task) then fine-tune on the EU
+samples. `prepare_ccpd.py` already converts CCPD -> YOLO-pose labels. Needs a
+pretrain->finetune path in `train_scratch.py` and is a LONG run (hours, the user's
+job). The Global License Plate Dataset (74 countries incl. EU, corner vertices)
+would be EU-closer - verify licence/availability first. Roboflow EU/DE = boxes
+only, no corners, unusable for pose. This is the biggest remaining push for corner
+(toward 3%) and precision.
 
 ## Env knobs (train_scratch.py, all forwarded by the npm scripts)
 
@@ -64,10 +93,19 @@ NO_EXPORT=1 so they don't overwrite the shipped model.
   per-GT host syncs.
 - `dataset.py` reads jpg/jpeg/png/webp by stem (early versions only saw `.jpg` and
   silently dropped png labels).
-- Dedup is exact-byte (sha1); cross-source re-encodes (openverse full-res vs
-  wikimedia 1600px thumb of the same photo) can slip through. Not built: a
-  perceptual-hash guard (8x8 aHash false-flags different photos, needs pHash/dHash
-  with a tight threshold). The saved dataset is clean so far.
+- Dedup is exact-byte (sha1) at intake; cross-source re-encodes (openverse full-res
+  vs wikimedia 1600px thumb of the same photo) slip through it. Now caught by a
+  perceptual gate `dedup.py` (`npm run dedup`, runs before a PROD train): dHash
+  (precise, catches re-encode/resize) + MobileNet cosine (recall, catches
+  cross-angle/crop). Key insight: for a POSE model a near-dup is NOT garbage to
+  delete (different angle = different corner geometry = signal); the only harm is a
+  cluster straddling train/val. So dHash clusters are pinned into `dataset/clusters.json`
+  (stem -> representative) and `dataset.py` splits on the representative, keeping each
+  cluster wholly on one side (leak-free). CNN cosine cannot separate a true near-dup
+  from same-category by threshold (a different-car FP can outscore a real pair), so
+  CNN pairs are advisory-only in the review montage unless promoted with CONFIRM_CNN=1.
+  Exact-identical frames are reported as delete candidates. The initial scan found +
+  removed 3 identical cross-source pairs (all were split leaks).
 
 ## Milestone 4 (open): delete ultralytics
 

@@ -34,7 +34,8 @@ and the ROCm image is built once. One-time first: `cd bb-trainer && npm install`
 npm run app            # build + serve the app on http://localhost:3000
 npm run app:stop       # stop the server
 npm run image          # ONE-TIME: build the ROCm training image (~2-3 GB download)
-npm run label          # annotate: pull photos, drag corners, S/D/Q (auto-starts the server)
+npm run inbox          # viewer portal: browse, Ctrl+Click images -> inbox/ (anonymized)
+npm run label          # annotate: inbox first, then online sources; drag corners, S/D/Q
 npm run retrain:scratch  # train (clean-room) + export + rebuild the app, all in one
 npm run train:scratch  # just train on the AMD GPU | npm run train:scratch:cpu for CPU
 npm run export:scratch # re-export best.pt -> public/plate-pose.onnx
@@ -164,8 +165,10 @@ torch/torchvision/onnx and our code never imports ultralytics). The lean
 build it with `npm run image:scratch` and select via `BB_SCRATCH_IMAGE`.
 
 Once `public/plate-pose.onnx` exists, `detect.js` uses the pose model as the
-preselector (4 corners directly, `POSE_CONF=0.4`). Pose-only: if the file is
-missing there is no auto-suggest and you mark the corners by hand.
+preselector (4 corners directly, `POSE_CONF=0.5` = ~85% precision at ~95% recall,
+the val-sweep sweet spot; the annotate UI has a live slider to explore it).
+Pose-only: if the file is missing there is no auto-suggest and you mark corners
+by hand.
 
 ## The loop
 

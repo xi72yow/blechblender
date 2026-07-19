@@ -15,7 +15,7 @@ samples, union of labels). Perf: originals are decoded once into a RAM cache in
 __init__ so forked workers share them copy-on-write. Returns
 (img[3,640,640], {boxes:[n,4] xyxy px, kpts:[n,4,2] px}).
 """
-import os, glob, random, hashlib
+import os, glob, random, hashlib, json
 import numpy as np
 import torch
 from torch.utils.data import Dataset
@@ -36,8 +36,18 @@ def _read_label(path):
     return kpts
 
 
-def _in_val(stem, frac):
-    h = int(hashlib.md5(stem.encode()).hexdigest()[:8], 16)
+def _load_clusters(root):
+    # optional near-dup clusters from dedup.py: stem -> cluster representative,
+    # so every near-dup cluster stays wholly on one split side (no train/val leak)
+    try:
+        return json.load(open(os.path.join(root, "clusters.json"))).get("map", {})
+    except Exception:
+        return {}
+
+
+def _in_val(key, frac):
+    # key is the cluster representative (falls back to the stem if unclustered)
+    h = int(hashlib.md5(key.encode()).hexdigest()[:8], 16)
     return (h % 1000) < frac * 1000
 
 
@@ -50,6 +60,7 @@ class PlateDataset(Dataset):
         self.mixup_p = mixup_p if self.train else 0.0
         img_dir = os.path.join(root, "images")
         lbl_dir = os.path.join(root, "labels")
+        clusters = _load_clusters(root)
         self.imgs, self.kpts = [], []   # cached uint8 HxWx3 + normalized corners
         for lp in sorted(glob.glob(os.path.join(lbl_dir, "*.txt"))):
             stem = os.path.splitext(os.path.basename(lp))[0]
@@ -59,7 +70,7 @@ class PlateDataset(Dataset):
             if not (ip and os.path.getsize(lp) > 0):
                 continue
             if split != "all":
-                v = _in_val(stem, val_frac)
+                v = _in_val(clusters.get(stem, stem), val_frac)
                 if (split == "val") != v:
                     continue
             k = _read_label(lp)

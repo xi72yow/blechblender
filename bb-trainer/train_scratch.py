@@ -98,6 +98,7 @@ def main():
     workers = env_int("WORKERS", 6)
     patience = env_int("PATIENCE", 50)
     val_frac = env_flt("VAL_FRAC", 0.3)
+    ship_conf = env_flt("POSE_CONF", 0.5)   # shipped detect.js threshold; metrics report here
     overfit = env_flag("OVERFIT", "0")
     dev = pick_device()
     print(f"device={dev} epochs={epochs} batch={batch} lr={lr} overfit={overfit}")
@@ -169,7 +170,7 @@ def main():
             agg += stats; n += 1
         sched.step()
         a = (agg / max(1, n)).tolist()
-        m = evaluate(model, crit, dl_va, dev)
+        m = evaluate(model, crit, dl_va, dev, conf=ship_conf)
         print(f"epoch {e+1}/{epochs} lr={sched.get_last_lr()[0]:.2e} "
               f"train={a[0]:.4f} val={m['loss']:.4f} corner={100*m['corner']:.1f}% "
               f"recall={100*m['recall']:.0f}% prec={100*m['prec']:.0f}% "
@@ -197,22 +198,34 @@ def main():
         export_onnx(model, out)
         print(f"exported -> {out}")
 
-    # ---- copy-paste summary block: best (selected model) + noise-robust tail avg ----
+    # ---- copy-paste summary block: best + noise-robust tail + operating-point sweep ----
     wall = time.time() - t0
     k = min(30, len(mlog)); tail = mlog[-k:]
     avg = lambda key: sum(x[key] for x in tail) / max(1, len(tail))
-    bm = best_m or {"corner": float("nan"), "recall": 0, "prec": 0, "fp_img": 0}
+    bm = best_m or {"loss": float("nan"), "corner": float("nan"), "recall": 0, "prec": 0, "fp_img": 0}
     cfg = (f"backbone={variant} assigner={target_assign}"
            + (f"+{warmup_assign}wu" if warmup_assign else "")
            + f" kpt={target_kpt}" + (f"+{warmup_kpt}wu" if warmup_kpt else "")
            + f" w_kpt={crit.w_kpt} epochs={epochs} batch={batch} lr={lr} amp={'on' if use_amp else 'off'}")
+    # threshold sweep on the best checkpoint: how POSE_CONF trades recall <-> precision
+    ck = torch.load("runs/plate-pose-scratch/best.pt", map_location=dev, weights_only=False)
+    bmdl = PlatePose(pretrained=False, variant=ck["cfg"]["variant"]).to(dev)
+    bmdl.load_state_dict(ck["model"])
+    confs = sorted({0.3, 0.4, 0.5, 0.6, 0.7, round(ship_conf, 2)})
+    sweep = [(c, evaluate(bmdl, crit, dl_va, dev, conf=c)) for c in confs]
     print("\n===================== RUN SUMMARY =====================")
     print(f"config : {cfg}")
     print(f"data   : {len(ds_tr)} train / {len(ds_va)} val   (ran {len(mlog)} ep, wall {wall:.0f}s)")
-    print(f"BEST   : ep {best_ep}  corner={100*bm['corner']:.1f}%  recall={100*bm['recall']:.0f}%  "
-          f"prec={100*bm['prec']:.0f}%  fp/img={bm['fp_img']:.2f}")
-    print(f"LAST-{k} : corner={100*avg('corner'):.1f}%  recall={100*avg('recall'):.0f}%  "
+    print(f"BEST   : ep {best_ep}  val={bm['loss']:.3f}  corner={100*bm['corner']:.1f}%  "
+          f"recall={100*bm['recall']:.0f}%  prec={100*bm['prec']:.0f}%  fp/img={bm['fp_img']:.2f}   @conf {ship_conf:.2f}")
+    print(f"LAST-{k}: corner={100*avg('corner'):.1f}%  recall={100*avg('recall'):.0f}%  "
           f"prec={100*avg('prec'):.0f}%  fp/img={avg('fp_img'):.2f}   <- noise-robust, trust this")
+    print(f"sweep  : operating point on held-out val, * = shipped POSE_CONF")
+    print(f"         {'conf':>4} {'corner':>7} {'recall':>7} {'prec':>6} {'fp/img':>7}")
+    for c, r in sweep:
+        star = "*" if abs(c - ship_conf) < 1e-6 else " "
+        print(f"        {star}{c:>4.2f} {100*r['corner']:>6.1f}% {100*r['recall']:>6.0f}% "
+              f"{100*r['prec']:>5.0f}% {r['fp_img']:>7.2f}")
     print("=======================================================")
 
 

@@ -230,7 +230,8 @@ async function main(){
     } else {
       // next item: inbox first, then a rolling fetch from the online sources
       item = local.shift();
-      if(!item){ let f; do { f = await fetchItem(seen, seenHashes); } while(f === "retry"); item = f; }
+      if(!item){ console.log("  inbox empty, fetching from online sources…");
+        let f; do { f = await fetchItem(seen, seenHashes); } while(f === "retry"); item = f; }
       if(!item){ console.log("\nno more images available"); break; }
       seen.add(item.stem);
       // record the content hash so this photo never comes back, even after a restart
@@ -239,9 +240,13 @@ async function main(){
     }
 
     const m = item.meta;
+    const tLoad = Date.now();
     await status(p, REVIEW ? `pruefe ${item.stem} …` : `lade Bild von ${m.source} …`);
+    console.log(`  [${item.stem}] uploading…`);
     await (await p.$("#file")).uploadFile(item.path);
+    console.log(`  uploaded (+${Date.now()-tLoad}ms), waiting for detect…`);
     await waitDetect(p);
+    console.log(`  detect settled (+${Date.now()-tLoad}ms), awaiting your S/D…`);
     // review: replace the model suggestion with the stored corners to correct
     if(item.review) await p.evaluate(qs => window.__bbLoad(qs), item.quads);
     shown++;
@@ -252,6 +257,9 @@ async function main(){
     console.log(REVIEW ? "     Ecken pruefen (2&4 oft vertauscht), Extra-Plates entfernen. S=save  D=skip  Q=quit"
                        : "     plate only, no holder, clean domain shots. S=save  D=reject  Q=quit");
 
+    // image + suggestion are ready: clear the action bar's busy state so keys/buttons
+    // act again (they were greyed on the previous save/skip to signal the load gap)
+    await p.evaluate(() => window.__bbReady && window.__bbReady()).catch(() => {});
     const { action, pts } = await new Promise(res => { resolveAction = res; });
     resolveAction = null;
 

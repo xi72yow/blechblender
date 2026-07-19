@@ -1,6 +1,6 @@
 import "./style.css";
 import { initTour } from "./tour.js";
-import { detectPlate, detectorReady } from "./detect.js";
+import { detectPlate, detectorReady, refilter } from "./detect.js";
 import demoUrl from "./assets/demo.jpg";
 import feMtlUrl from "./assets/fonts/GL-Nummernschild-Mtl.ttf";
 import feEngUrl from "./assets/fonts/GL-Nummernschild-Eng.ttf";
@@ -880,6 +880,10 @@ const PHASES = {
   paid:    { on:false, label:"Erkennung – Premium",            title:"Premium-Feature, bitte freischalten" },
 };
 const phaseOn = () => PHASES[DETECT_PHASE].on;
+// detection is always live in the labelling harness (?annotate), independent of the
+// public rollout phase; gate the detect button + preload on this, not phaseOn alone,
+// else #autodetect stays disabled in annotate and the harness waitDetect() polls 20s
+const detectOn = () => phaseOn() || ANNOTATE;
 
 // auto-detect the plate and drop a 4-corner suggestion the user can fine-tune
 let detecting=false, detectorOK=false;   // detectorOK: a pose model has loaded
@@ -887,10 +891,18 @@ let detecting=false, detectorOK=false;   // detectorOK: a pose model has loaded
 // so it never clobbers the transient "Suche…" / result messages autoDetect sets)
 function applyDetectState(){
   const ad=$("#autodetect");
-  if(detectorOK && phaseOn()){ ad.textContent="Kennzeichen automatisch finden"; ad.removeAttribute("title"); }
+  if(detectorOK && detectOn()){ ad.textContent="Kennzeichen automatisch finden"; ad.removeAttribute("title"); }
   else { const ph = phaseOn() ? PHASES.soon : PHASES[DETECT_PHASE];   // model missing -> show "soon"
     ad.textContent=ph.label; ph.title ? ad.title=ph.title : ad.removeAttribute("title"); }
   updateUI();
+}
+// set the active + staged quads from a detection array (shared by autoDetect and
+// the annotate confidence slider). returns how many plates were applied.
+function applyDetections(r){
+  points = (r && r.length) ? r[0].quad.map(p=>({x:p.x,y:p.y})) : [];
+  stagedPlates = (ANNOTATE && r && r.length) ? r.slice(1).map(d=>d.quad.map(p=>({x:p.x,y:p.y}))) : [];
+  scheduleRender();
+  return (r && r.length) || 0;
 }
 async function autoDetect(){
   if(!NW||detecting) return;
@@ -902,26 +914,22 @@ async function autoDetect(){
   const btn=$("#autodetect");
   detecting=true; btn.disabled=true; btn.textContent="Suche Kennzeichen…";
   anStatus("Suche Kennzeichen …");
-  const done=msg=>{ detecting=false; btn.textContent=msg;
+  const t0=performance.now();
+  const done=msg=>{ detecting=false; btn.textContent=msg; window.__bbLog?.("detect total", performance.now()-t0);
     anStatus(msg==="Kennzeichen automatisch finden" ? "Vorschlag gesetzt, Ecken prüfen" : msg);
     if(msg!=="Kennzeichen automatisch finden") setTimeout(()=>{ btn.textContent="Kennzeichen automatisch finden"; updateUI(); },2000);
     else updateUI(); };
   try{
     const r=await detectPlate(doc);
     if(!r||!r.length){ done("Kein Kennzeichen gefunden"); if(ANNOTATE) showFound(0); return; }
-    // first (highest score) becomes the active quad; the rest are staged plates
-    points=r[0].quad.map(p=>({x:p.x,y:p.y}));
-    if(ANNOTATE){
-      stagedPlates=r.slice(1).map(det=>det.quad.map(p=>({x:p.x,y:p.y})));
-      showFound(r.length);
-      anStatus(`${r.length} Kennzeichen gefunden, Ecken prüfen`);
-    }
-    scheduleRender(); done("Kennzeichen automatisch finden");
+    const n=applyDetections(r);   // first = active quad, rest staged (annotate)
+    if(ANNOTATE){ showFound(n); anStatus(`${n} Kennzeichen gefunden, Ecken prüfen`); }
+    done("Kennzeichen automatisch finden");
   }catch(e){ console.error(e); done("Erkennung fehlgeschlagen"); }
 }
 $("#autodetect").addEventListener("click",autoDetect);
 // set the initial button state; only load a model when the feature is active
-if(phaseOn()) detectorReady().then(ok=>{ detectorOK=ok; applyDetectState(); });
+if(detectOn()) detectorReady().then(ok=>{ detectorOK=ok; applyDetectState(); });
 else applyDetectState();
 $("#apply").addEventListener("click",apply);
 $("#discard").addEventListener("click",()=>{ points=[]; scheduleRender(); });
@@ -952,7 +960,7 @@ function updateUI(){
   $("#undo").disabled=history.length===0;
   $("#reset").disabled=history.length===0;
   $("#download").disabled=!NW;
-  $("#autodetect").disabled = !(detectorOK && phaseOn()) || !NW || detecting;
+  $("#autodetect").disabled = !(detectorOK && detectOn()) || !NW || detecting;
   const hint=$("#hint");
   if(!NW){ hint.style.display="none"; }
   else if(points.length<4){
@@ -984,7 +992,10 @@ function loadImage(img){
   scheduleRender();
 }
 function handleFile(f){ if(!f||!f.type.startsWith("image/"))return;
-  const img=new Image(); img.onload=()=>{ loadImage(img); autoDetect(); };  // auto-suggest corners
+  window.__bbLog?.("- image -");
+  const t0=performance.now();
+  const img=new Image();
+  img.onload=()=>{ window.__bbLog?.("decode", performance.now()-t0); loadImage(img); autoDetect(); };
   img.src=URL.createObjectURL(f); }
 $("#file").addEventListener("change",e=>handleFile(e.target.files[0]));
 
@@ -1123,6 +1134,11 @@ if(ANNOTATE){
       `<button class="btn ghost answap" id="anSwap13" disabled title="Ecken 1 und 3 tauschen">1 ↔ 3</button>`+
       `<button class="btn ghost answap" id="anRotate" disabled title="alle Ecken durchdrehen">↻ drehen</button>`+
     `</div>`+
+    // live detection threshold (POSE_CONF) to explore operating points on the current image
+    `<div class="annorate">`+
+      `<span class="anrate-lbl" id="anConfLbl">Schwelle 0.50</span>`+
+      `<input type="range" id="anConf" min="0.2" max="0.9" step="0.05" value="0.5" title="Erkennungs-Schwelle live testen (POSE_CONF)">`+
+    `</div>`+
     `<div class="annorate">`+
       `<span class="anrate-lbl" id="anRateLbl">Bewertung (optional)</span>`+
       `<input type="range" id="anRating" min="-100" max="100" value="0" step="10" title="nur wenn richtig gut oder richtig schlecht">`+
@@ -1133,11 +1149,30 @@ if(ANNOTATE){
   anBadge=document.createElement("div"); anBadge.className="anbadge"; anHud.appendChild(anBadge);
   anCountEl=document.createElement("div"); anCountEl.className="ancount zero";
   anCountEl.textContent="0 Kennzeichen gesetzt"; anHud.appendChild(anCountEl);
+  // timing log so the per-image gap is visible (model load vs inference vs decode);
+  // detect.js posts into globalThis.__bbLog, the annotate loop marks image boundaries
+  const anLogEl=document.createElement("div");
+  anLogEl.style.cssText="position:absolute;left:16px;top:104px;"+   // under the count chip, with the stats
+    "font:11px/1.45 ui-monospace,Menlo,monospace;color:#9feaff;"+
+    "background:rgba(20,23,28,.92);border:1px solid var(--line);padding:6px 8px;"+
+    "border-radius:8px;width:230px;max-height:240px;overflow:auto;pointer-events:auto;white-space:pre";
+  anHud.appendChild(anLogEl);
+  window.__bbLog=(tag,ms)=>{
+    const l=document.createElement("div");
+    l.textContent = ms==null ? tag : `${String(tag).padEnd(12)} ${Math.round(ms)}ms`;
+    if(ms!=null && ms>=800) l.style.color="#ff8a4c";   // flag the slow step in orange
+    anLogEl.prepend(l);
+    while(anLogEl.childNodes.length>16) anLogEl.lastChild.remove();
+  };
   // optional slider: only counts when you move it (untouched => no rating)
   const slider=$("#anRating"), rlbl=$("#anRateLbl");
   const rateText=v=> v<=-60?"richtig schlecht" : v<=-20?"eher schlecht" : v<20?"neutral" : v<60?"eher gut" : "richtig gut";
   slider.addEventListener("input",()=>{ const v=+slider.value; ratingValue=(v+100)/200;
     rlbl.textContent="Bewertung: "+rateText(v); });
+  // confidence slider: re-threshold the current image's detections live (no re-inference)
+  const conf=$("#anConf"), conflbl=$("#anConfLbl");
+  conf.addEventListener("input",()=>{ const c=+conf.value; conflbl.textContent="Schwelle "+c.toFixed(2);
+    const n=applyDetections(refilter(c)); anStatus(`Schwelle ${c.toFixed(2)}: ${n} Kennzeichen`); });
   window.__bbStatus=anStatus;   // let the harness post status too (loading, saved, …)
   // review mode: preload the stored corners of an already-labelled image so they
   // can be corrected (first quad active, rest staged). annotate-only mutation hook
@@ -1165,8 +1200,22 @@ if(ANNOTATE){
     stagedPlates.push(points.map(p=>({...p}))); points=[];
     anStatus(`${stagedPlates.length} Kennzeichen markiert, weiteres setzen oder Speichern`);
     scheduleRender(); };
-  const fire=a=>{ if(a==="save"){ const qs=window.__bb.quads(); if(!qs) return; window.__bbAction?.("save",qs); }
-    else window.__bbAction?.(a,null); };
+  let anoBusy=false;   // true from an action until the next image finishes detecting
+  const fire=a=>{
+    if(anoBusy) return;   // swallow the extra presses during the image-load gap
+    if(a==="save"){ const qs=window.__bb.quads();
+      if(!qs){ anStatus("keine Ecken gesetzt, erst 4 Ecken markieren"); return; }
+      window.__bbAction?.("save",qs); }
+    else window.__bbAction?.(a,null);
+    // the next image load + detect takes ~1-2s; without feedback that gap felt like a
+    // dead key (presses land while resolveAction is null and do nothing). grey the bar
+    // and say what happened; the next image's autoDetect -> updateUI restores states.
+    anoBusy=true;
+    anStatus(a==="save" ? "gespeichert, nächstes Bild lädt …" : "übersprungen, nächstes Bild lädt …");
+    ["anSave","anSkip","anAdd","anRemove","anSuggest","anSwap24","anSwap13","anRotate"]
+      .forEach(id=>{ const el=$("#"+id); if(el) el.disabled=true; });
+  };
+  window.__bbReady=()=>{ anoBusy=false; };   // harness clears busy once the next image is armed
   // reorder the active quad's corners in place (mislabel fixes)
   const swap=(i,j)=>{ if(points.length!==4) return;
     [points[i],points[j]]=[points[j],points[i]]; anStatus("Ecken getauscht"); scheduleRender(); };
