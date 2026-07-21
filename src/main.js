@@ -872,7 +872,7 @@ $("#blur").addEventListener("input",e=>{ blurAmt=+e.target.value; $("#blurVal").
 // are enforced today. "limited" (N free uses, account/IP based) and "paid"
 // (premium: presets, saved plate, purchase) are placeholder labels - the usage
 // metering / billing / preset storage behind them is not built yet.
-const DETECT_PHASE = "soon";   // soon | free | limited | paid
+const DETECT_PHASE = "free";   // soon | free | limited | paid
 const PHASES = {
   soon:    { on:false, label:"Erkennung – bald verfügbar",     title:"Automatische Kennzeichen-Erkennung kommt bald" },
   free:    { on:true,  label:"Kennzeichen automatisch finden", title:"" },
@@ -1093,6 +1093,7 @@ if(!ANNOTATE) initTour({
   loadDemo:tourLoadDemo,
   showPoints:tourShowPoints,
   clearDemo:tourClearDemo,
+  detects:()=>detectOn(),   // tour wording follows the rollout phase
 });
 
 // annotation hook for the bb-trainer puppeteer harness: the four corners in

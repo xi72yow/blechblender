@@ -10,7 +10,7 @@ const STEPS = [
     text:"Schwarzer <b>Balken</b>, weiche <b>Unschärfe</b> oder ein täuschend echtes <b>Dummy-Kennzeichen</b>.", demo:"none" },
   { sel:"#plateField", title:"Kennzeichen gestalten",
     text:"Land, Vorder- oder Rückseite mit TÜV, eigener Text, optionaler Halter mit Aufdruck, dazu Licht und Patina, damit sich das Schild ins Foto einfügt.", demo:"none" },
-  { sel:".stage", title:"3 · Die vier Ecken setzen",
+  { sel:".stage", id:"corners", title:"3 · Die vier Ecken setzen",
     text:"Tippe im Bild nacheinander die Ecken des Kennzeichens an: oben-links, oben-rechts, unten-rechts, unten-links. Jede Ecke bleibt danach frei verschiebbar. Schau zu:", demo:"animate" },
   { sel:"#zoomctl", fallback:".stage", title:"Genau arbeiten",
     text:"Zoom per Buttons, Mausrad oder zwei Fingern. Auf leerer Fläche ziehen verschiebt den Ausschnitt, so triffst du jede Ecke exakt.", demo:"all" },
@@ -128,6 +128,18 @@ function end(){
 
 export function initTour(bridge){
   api=bridge||{};
+  // with auto-detection live the corners are already on the plate when the user
+  // drops a photo, so telling them to tap four corners contradicts what they see
+  if(api.detects?.()){
+    const s=STEPS.find(x=>x.id==="corners");
+    if(s){
+      s.title="3 · Die Ecken prüfen";
+      s.text="Die vier Ecken des Kennzeichens werden <b>automatisch vorgeschlagen</b>. "
+        + "Prüf sie kurz und zieh sie bei Bedarf nach, jede Ecke bleibt frei verschiebbar. "
+        + "Wurde nichts gefunden, tippst du sie selbst an: oben-links, oben-rechts, "
+        + "unten-rechts, unten-links. Schau zu:";
+    }
+  }
   const btn=document.querySelector("#tourBtn");
   if(btn) btn.addEventListener("click",start);
   if(!store.seen()) setTimeout(start,700);   // auto-run on first visit
