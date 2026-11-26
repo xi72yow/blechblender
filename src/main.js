@@ -936,6 +936,9 @@ $("#discard").addEventListener("click",()=>{ points=[]; scheduleRender(); });
 $("#undo").addEventListener("click",undo);
 $("#reset").addEventListener("click",()=>{ while(history.length) undo(); });
 $("#download").addEventListener("click",()=>{
+  // a pending quad is only a preview on the view canvas; commit it so the
+  // export matches what is shown
+  if(!ANNOTATE) apply();
   doc.toBlob(b=>{ const a=$("#dl"); a.href=URL.createObjectURL(b);
     a.download="kennzeichen-anonym.jpg"; a.click();
     setTimeout(()=>URL.revokeObjectURL(a.href),4000); },"image/jpeg",0.95);
