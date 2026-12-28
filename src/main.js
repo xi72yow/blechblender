@@ -45,6 +45,7 @@ let mode = "plate";
 let blurAmt = 26;
 let plateText = "AB CD 123";
 let lightAdapt = 0.42, wearAmt = 0.02;
+let plateAlpha = 1;            // PREVIEW opacity only; applying always draws opaque
 let holderOn = false, holderText = "www.meine-website.de";
 const history = [];            // snapshots (canvases) for undo
 let rafPending = false;
@@ -166,7 +167,7 @@ function fxPlate(ctx,q){
     g.save(); g.globalCompositeOperation="destination-in";
     roundRect(g,0,0,tex.width,tex.height,rad); g.fill(); g.restore();
   }
-  drawWarped(ctx, soften(tex), quad);
+  drawWarped(ctx, soften(tex), quad);   // always opaque; see-through is preview only
 }
 
 // plastic holder frame around the plate with dealer/website print on the
@@ -524,7 +525,12 @@ function render(){
   else if(points.length===4){
     if(mode==="bar") fxBar(vctx,points);
     else if(mode==="blur") fxBlur(vctx,points,doc);
-    else fxPlate(vctx,points);
+    else {
+      // while a corner or the whole plate is being dragged, thin it out further
+      // so the real plate underneath stays visible to aim at
+      const a=(dragIndex>=0||movingQuad) ? Math.min(plateAlpha,0.55) : plateAlpha;
+      if(a<1) plateLayer(vctx,points,a); else fxPlate(vctx,points);
+    }
   }
   drawOverlay();
   if(ANNOTATE){ drawStagedArrows(); updateCount(); }
@@ -537,15 +543,16 @@ function updateCount(){
   anCountEl.textContent = n===1 ? "1 Kennzeichen gesetzt" : `${n} Kennzeichen gesetzt`;
   anCountEl.classList.toggle("zero", n===0);
 }
-// annotate: transparent plate overlay as an alignment guide (offscreen so the
-// alpha stays uniform regardless of what fxPlate does internally)
-function annoPreview(q){
-  if(q.length!==4) return;
+// see-through plate preview as an alignment guide. goes through an offscreen
+// layer so one uniform alpha covers the whole plate: fxPlate composites its own
+// pieces, and a per-piece alpha would show the triangle seams
+function plateLayer(ctx,q,alpha){
   const t=annoTex||(annoTex=document.createElement("canvas"));
   t.width=NW; t.height=NH;
   const tc=t.getContext("2d"); tc.clearRect(0,0,NW,NH); fxPlate(tc,q);
-  vctx.save(); vctx.globalAlpha=0.3; vctx.drawImage(t,0,0); vctx.restore();
+  ctx.save(); ctx.globalAlpha=alpha; ctx.drawImage(t,0,0); ctx.restore();
 }
+function annoPreview(q){ if(q.length===4) plateLayer(vctx,q,0.3); }
 // annotate: thin dashed outline + number for each already-staged plate
 function drawStaged(){
   if(!stagedPlates.length) return;
@@ -722,7 +729,7 @@ view.addEventListener("pointerdown",e=>{
   const p=evtPt(e), hit=nearIndex(p);
   panning=false; downClient={x:e.clientX,y:e.clientY}; reselectIdx=-1;
   if(hit>=0){ dragIndex=hit; view.style.cursor="grabbing"; }  // grab existing point
-  else if(ANNOTATE && points.length===4 && insideQuad(p)){
+  else if(points.length===4 && insideQuad(p)){
     movingQuad=true; moveFrom=p; view.style.cursor="grabbing";   // drag the whole plate
   }
   else if(ANNOTATE && (reselectIdx=stagedPlates.findIndex(q=>insideQuad(p,q)))>=0){
@@ -769,7 +776,7 @@ view.addEventListener("pointermove",e=>{
   const hp=evtPt(e), hi=nearIndex(hp);
   if(hi!==hoverIndex){ hoverIndex=hi; scheduleRender(); }
   view.style.cursor = hi>=0 ? "grab"
-    : (ANNOTATE && points.length===4 && insideQuad(hp)) ? "move"
+    : (points.length===4 && insideQuad(hp)) ? "move"
     : (ANNOTATE && stagedPlates.some(q=>insideQuad(hp,q))) ? "pointer"
     : (points.length<4 ? "crosshair" : (zoom>1?"grab":"default"));
 });
@@ -865,6 +872,8 @@ $("#holderOn").addEventListener("change",e=>{ holderOn=e.target.checked;
 $("#holderText").addEventListener("input",e=>{ holderText=e.target.value; if(mode==="plate")scheduleRender(); });
 $("#light").addEventListener("input",e=>{ lightAdapt=e.target.value/100; $("#lightVal").textContent=e.target.value; if(mode==="plate")scheduleRender(); });
 $("#wear").addEventListener("input",e=>{ wearAmt=e.target.value/100; $("#wearVal").textContent=e.target.value; if(mode==="plate")scheduleRender(); });
+$("#alpha").addEventListener("input",e=>{ plateAlpha=e.target.value/100;
+  $("#alphaVal").textContent=e.target.value; if(mode==="plate")scheduleRender(); });
 $("#blur").addEventListener("input",e=>{ blurAmt=+e.target.value; $("#blurVal").textContent=blurAmt; if(mode==="blur")scheduleRender(); });
 
 // detection feature rollout. flip DETECT_PHASE as the product launches; the
@@ -972,7 +981,7 @@ function updateUI(){
       (points.length?` · gesetzte Punkte frei ziehbar`:``);
   } else {
     hint.style.display="block";
-    hint.innerHTML=`Alle 4 Ecken frei ziehbar · <b>Enter</b> = anwenden`;
+    hint.innerHTML=`Ecken ziehen · Fläche ziehen = ganzes Schild verschieben · <b>Enter</b> = anwenden`;
   }
   const st=$("#status");
   st.innerHTML = `<span class="dot">●</span> ${NW?`${NW}×${NH}px`:"kein Bild"} · `
