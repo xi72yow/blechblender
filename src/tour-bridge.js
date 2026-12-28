@@ -7,6 +7,8 @@ import { vp, clampPan, applyView, resetView } from "./viewport.js";
 import { scheduleRender } from "./render.js";
 import { detectOn } from "./detection.js";
 import { loadImage, unloadImage } from "./image.js";
+import { resetHistory } from "./history.js";
+import { activePoints, replacePlates, placePoint } from "./plates.js";
 import { initTour } from "./tour.js";
 import demoUrl from "./assets/demo.jpg";
 
@@ -16,6 +18,8 @@ const DEMO_FOCUS={zoom:5, cx:0.135, cy:0.575};   // zoom + center the demo homes
 let demoTimers=[], demoCycle=0;
 const clearDemoAnim=()=>{ demoTimers.forEach(clearTimeout); demoTimers=[]; };
 const demoPts=()=>DEMO_QUAD.map(([u,v])=>({x:u*state.NW,y:v*state.NH}));
+// the demo plates are staged, not edited: no undo steps pile up behind the tour
+function showDemo(quads){ replacePlates(quads); resetHistory(); scheduleRender(); }
 function tourLoadDemo(){
   return new Promise(res=>{
     const img=new Image();
@@ -39,9 +43,9 @@ function tourReset(){
 function tourShowPoints(kind){
   clearDemoAnim();
   if(!state.NW) return;
-  if(kind==="none"){ state.points=[]; tourReset(); scheduleRender(); return; }
+  if(kind==="none"){ showDemo([]); tourReset(); return; }
   tourFocus();                       // zoom onto the plate so it's readable on mobile
-  if(kind==="all"){ state.points=demoPts(); scheduleRender(); return; }
+  if(kind==="all"){ showDemo([demoPts()]); return; }
   loopCorners();                     // repeat while the step stays active
 }
 // ease a corner from its current spot to a target over dur ms (start captured
@@ -49,11 +53,12 @@ function tourShowPoints(kind){
 function tweenTo(i,target,startMs,dur){
   const n=Math.max(1,Math.round(dur/40)); let from=null;
   for(let f=0;f<=n;f++) demoTimers.push(setTimeout(()=>{
-    if(state.points.length<4) return;
-    if(f===0) from={x:state.points[i].x,y:state.points[i].y};
+    const pts=activePoints();
+    if(pts.length<4) return;
+    if(f===0) from={x:pts[i].x,y:pts[i].y};
     if(!from) return;
     const t=f/n, e=t<0.5?2*t*t:1-Math.pow(-2*t+2,2)/2;   // easeInOut
-    state.points[i]={x:from.x+(target.x-from.x)*e, y:from.y+(target.y-from.y)*e};
+    pts[i]={x:from.x+(target.x-from.x)*e, y:from.y+(target.y-from.y)*e};
     scheduleRender();
   },startMs+f*40));
 }
@@ -69,9 +74,9 @@ function outward(i,k){
 function loopCorners(){
   const q=demoPts();
   const A=demoCycle%4, B=(demoCycle+2)%4; demoCycle++;   // two opposite corners, rotating
-  state.points=[]; scheduleRender();
+  showDemo([]);
   let t=350;
-  q.forEach((p,i)=>demoTimers.push(setTimeout(()=>{ state.points.push({x:p.x,y:p.y}); scheduleRender(); },t+i*440)));
+  q.forEach((p,i)=>demoTimers.push(setTimeout(()=>{ placePoint({x:p.x,y:p.y}); scheduleRender(); },t+i*440)));
   t+=4*440+550;
   tweenTo(A, outward(A,0.028), t, 550); t+=550+750;      // drag A out, leave it
   tweenTo(B, outward(B,0.028), t, 550); t+=550+900;      // then drag B out, leave it

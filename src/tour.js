@@ -14,10 +14,10 @@ const STEPS = [
     text:"Tippe im Bild nacheinander die Ecken des Kennzeichens an: oben-links, oben-rechts, unten-rechts, unten-links. Jede Ecke bleibt danach frei verschiebbar. Schau zu:", demo:"animate" },
   { sel:"#zoomctl", fallback:".stage", title:"Genau arbeiten",
     text:"Zoom per Buttons, Mausrad oder zwei Fingern. Auf leerer Fläche ziehen verschiebt den Ausschnitt, so triffst du jede Ecke exakt.", demo:"all" },
-  { sel:"#apply", title:"4 · Anwenden",
-    text:"Übernimmt den Effekt auf den markierten Bereich (oder drück <b>Enter</b>). Du kannst mehrere Bereiche nacheinander bearbeiten.", demo:"all" },
+  { sel:"#addPlate", title:"4 · Weitere Kennzeichen",
+    text:"Der Effekt liegt sofort auf dem Kennzeichen und bleibt bis zum Speichern änderbar. Für ein weiteres Kennzeichen hier klicken (oder <b>Enter</b>) und dessen Ecken setzen. Ein Klick in ein Kennzeichen wählt es wieder aus.", demo:"all" },
   { sel:".btn-2", title:"Korrigieren",
-    text:"Einzelne Schritte rückgängig machen (<b>Strg&nbsp;+&nbsp;Z</b>) oder mit <b>Alles zurück</b> von vorn beginnen.", demo:"all" },
+    text:"Einzelne Schritte rückgängig machen (<b>Strg&nbsp;+&nbsp;Z</b>), wiederholen oder mit <b>Alles zurück</b> zum Ausgangsstand.", demo:"all" },
   { sel:"#download", title:"5 · Speichern",
     text:"Lade das fertige Bild als JPEG herunter. Fertig!", demo:"all" },
 ];

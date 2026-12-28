@@ -1,9 +1,12 @@
 // plate auto-detection: rollout gate, the detect button and turning model hits
-// into the active (and, in annotate, staged) quads
+// into plates
 import { ANNOTATE, state } from "./state.js";
 import { $, anStatus } from "./dom.js";
 import { doc } from "./document.js";
 import { scheduleRender, refreshUi } from "./render.js";
+import { insideQuad } from "./geometry.js";
+import { checkpoint, pristine } from "./history.js";
+import { addPlates, replacePlates } from "./plates.js";
 import { detectPlate, detectorReady } from "./detect.js";
 
 // detection feature rollout. flip DETECT_PHASE as the product launches; the
@@ -13,10 +16,10 @@ import { detectPlate, detectorReady } from "./detect.js";
 // metering / billing / preset storage behind them is not built yet.
 const DETECT_PHASE = "free";   // soon | free | limited | paid
 const PHASES = {
-  soon:    { on:false, label:"Erkennung – bald verfügbar",     title:"Automatische Kennzeichen-Erkennung kommt bald" },
+  soon:    { on:false, label:"Erkennung: bald verfügbar",     title:"Automatische Kennzeichen-Erkennung kommt bald" },
   free:    { on:true,  label:"Kennzeichen automatisch finden", title:"" },
   limited: { on:true,  label:"Kennzeichen automatisch finden", title:"kostenlos begrenzt nutzbar" },
-  paid:    { on:false, label:"Erkennung – Premium",            title:"Premium-Feature, bitte freischalten" },
+  paid:    { on:false, label:"Erkennung: Premium",            title:"Premium-Feature, bitte freischalten" },
 };
 export const phaseOn = () => PHASES[DETECT_PHASE].on;
 // detection is always live in the labelling harness (?annotate), independent of the
@@ -26,6 +29,7 @@ export const detectOn = () => phaseOn() || ANNOTATE;
 
 // auto-detect the plate and drop a 4-corner suggestion the user can fine-tune
 let detecting=false, detectorOK=false;   // detectorOK: a pose model has loaded
+let stale=false;   // another image arrived while the model was busy: that result is void
 export const detectionBusy = () => detecting;
 export const canDetect = () => detectorOK && detectOn();
 // annotate shows a found-count badge; registered there so this module stays ui-agnostic
@@ -40,23 +44,33 @@ function applyDetectState(){
     ad.textContent=ph.label; ph.title ? ad.title=ph.title : ad.removeAttribute("title"); }
   refreshUi();
 }
-// set the active + staged quads from a detection array (shared by autoDetect and
-// the annotate confidence slider). returns how many plates were applied.
-export function applyDetections(r){
-  state.points = (r && r.length) ? r[0].quad.map(p=>({x:p.x,y:p.y})) : [];
-  state.stagedPlates = (ANNOTATE && r && r.length) ? r.slice(1).map(d=>d.quad.map(p=>({x:p.x,y:p.y}))) : [];
+// two quads mark the same plate when either centre lies inside the other
+const centre = q => ({ x:q.reduce((a,p)=>a+p.x,0)/4, y:q.reduce((a,p)=>a+p.y,0)/4 });
+const samePlate = (a,b) => insideQuad(centre(a),b) || insideQuad(centre(b),a);
+// turn model hits into plates (shared by autoDetect and the annotate confidence
+// slider) and return the hit count. annotate swaps the list for the hits, the
+// app keeps what is there and adds every hit that is not marked yet. on an
+// untouched image the result is the baseline undo returns to, later it is a step
+export function applyDetections(hits){
+  const quads=(hits||[]).map(h=>h.quad);
+  const fresh = ANNOTATE ? quads : quads.filter(q=>!state.plates.some(p=>samePlate(p.quad,q)));
+  if(ANNOTATE || fresh.length){
+    if(!pristine()) checkpoint("detect");
+    ANNOTATE ? replacePlates(fresh) : addPlates(fresh);
+  }
   scheduleRender();
-  return (r && r.length) || 0;
+  return quads.length;
 }
 export async function autoDetect(){
-  if(!state.NW||detecting) return;
+  if(!state.NW) return;
+  if(detecting){ stale=true; return; }
   // the public app respects the rollout phase; the labelling harness (?annotate)
   // always detects, it's the internal tool and the model is present locally
   if(!ANNOTATE && !phaseOn()) return;
   if(!(await detectorReady())){ detectorOK=false; applyDetectState(); return; }
   detectorOK=true;
   const btn=$("#autodetect");
-  detecting=true; btn.disabled=true; btn.textContent="Suche Kennzeichen…";
+  detecting=true; stale=false; btn.disabled=true; btn.textContent="Suche Kennzeichen…";
   anStatus("Suche Kennzeichen …");
   const t0=performance.now();
   const done=msg=>{ detecting=false; btn.textContent=msg; window.__bbLog?.("detect total", performance.now()-t0);
@@ -65,10 +79,11 @@ export async function autoDetect(){
     else refreshUi(); };
   try{
     const r=await detectPlate(doc);
+    if(stale){ stale=false; detecting=false; return autoDetect(); }
     if(!r||!r.length){ done("Kein Kennzeichen gefunden"); if(ANNOTATE) onFound(0); return; }
-    const n=applyDetections(r);   // first = active quad, rest staged (annotate)
+    const before=state.plates.length, n=applyDetections(r);
     if(ANNOTATE){ onFound(n); anStatus(`${n} Kennzeichen gefunden, Ecken prüfen`); }
-    done("Kennzeichen automatisch finden");
+    done(ANNOTATE || state.plates.length>before ? "Kennzeichen automatisch finden" : "Keine weiteren Kennzeichen gefunden");
   }catch(e){ console.error(e); done("Erkennung fehlgeschlagen"); }
 }
 

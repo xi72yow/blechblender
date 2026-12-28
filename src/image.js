@@ -1,7 +1,9 @@
 // loading a photo (file picker, drag and drop, paste) into the document and view
 import { ANNOTATE, state } from "./state.js";
 import { $, view, stage } from "./dom.js";
-import { loadDocument, clearHistory } from "./document.js";
+import { loadDocument } from "./document.js";
+import { resetHistory } from "./history.js";
+import { replacePlates } from "./plates.js";
 import { resetView } from "./viewport.js";
 import { scheduleRender } from "./render.js";
 import { autoDetect } from "./detection.js";
@@ -10,7 +12,7 @@ export function loadImage(img){
   state.NW=img.naturalWidth; state.NH=img.naturalHeight;
   loadDocument(img);
   view.width=state.NW; view.height=state.NH;
-  state.points=[]; state.stagedPlates=[];
+  replacePlates([]); resetHistory();
   if(ANNOTATE){ state.ratingValue=null; const sl=$("#anRating");
     if(sl){ sl.value=0; const l=$("#anRateLbl"); if(l) l.textContent="Bewertung (optional)"; } }
   view.style.display="block"; $("#drop").style.display="none";
@@ -22,7 +24,7 @@ export function loadImage(img){
 
 // back to the empty drop zone (the tour leaves its demo image this way)
 export function unloadImage(){
-  state.NW=0; state.NH=0; state.points=[]; clearHistory();
+  state.NW=0; state.NH=0; replacePlates([]); resetHistory();
   view.style.display="none"; $("#drop").style.display="";
   $("#zoomctl").style.display="none";
   $("#dims").textContent="kein Bild geladen";

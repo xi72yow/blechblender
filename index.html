@@ -93,10 +93,10 @@
       <div class="row">
         <span class="label" style="flex:none;width:60px">Vorschau</span>
         <input id="alpha" type="range" min="20" max="100" value="100"
-               title="nur die Vorschau wird durchsichtig, angewendet wird immer deckend">
+               title="nur die Vorschau wird durchsichtig, gespeichert wird immer deckend">
         <span class="val" id="alphaVal">100</span>
       </div>
-      <span class="val" style="width:auto;color:var(--muted)">durchsichtig nur zum Ausrichten, angewendet wird deckend</span>
+      <span class="val" style="width:auto;color:var(--muted)">durchsichtig nur zum Ausrichten, gespeichert wird deckend</span>
     </div>
 
     <div class="group" id="blurField" style="display:none">
@@ -110,23 +110,29 @@
     <div class="divider"></div>
 
     <div class="group">
-      <span class="label">Aktueller Bereich</span>
+      <span class="label">Kennzeichen</span>
       <button class="btn" id="autodetect" disabled>Kennzeichen automatisch finden</button>
-      <button class="btn ghost" id="discard" disabled>Auswahl verwerfen</button>
-      <button class="btn primary" id="apply" disabled>Anwenden</button>
+      <button class="btn" id="addPlate" disabled>Weiteres Kennzeichen markieren</button>
+      <button class="btn ghost" id="remove" disabled>Kennzeichen entfernen</button>
     </div>
 
     <div class="actions">
       <div class="btn-2">
         <button class="btn" id="undo" disabled>Rückgängig</button>
-        <button class="btn ghost" id="reset" disabled>Alles zurück</button>
+        <button class="btn" id="redo" disabled>Wiederholen</button>
       </div>
+      <button class="btn ghost" id="reset" disabled>Alles zurück</button>
       <button class="btn primary" id="download" disabled>Bild herunterladen</button>
+      <div class="notice" id="dlNote" role="alert" hidden>
+        <span id="dlNoteText"></span>
+        <button class="btn" id="dlDropDraft">Angefangene Markierung verwerfen</button>
+        <button class="btn" id="dlAnyway">Trotzdem ohne Verdecken speichern</button>
+      </div>
       <div class="status" id="status">
         <span class="dot">●</span> warte auf Bild
       </div>
       <div class="status" style="border:0;padding-top:0">
-        <span class="kbd">Enter</span> anwenden · <span class="kbd">Esc</span> verwerfen · <span class="kbd">⌘/Ctrl Z</span> rückgängig
+        <span class="kbd">Enter</span> weiteres Kennzeichen · <span class="kbd">Esc</span> Auswahl aufheben · <span class="kbd">Entf</span> entfernen · <span class="kbd">⌘/Ctrl Z</span> rückgängig
       </div>
     </div>
   </aside>

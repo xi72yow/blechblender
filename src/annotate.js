@@ -1,25 +1,20 @@
 // annotate mode (/?annotate) for the bb-trainer harness: the window.__bb hook,
-// multi-plate staging, corner fixes and the slim action bar
+// multi-plate staging, corner fixes and the slim action bar. "staged" plates are
+// the ones not selected; the selected plate (always last in the list) is the active one
 import { ANNOTATE, state } from "./state.js";
 import { $, anStatus } from "./dom.js";
 import { scheduleRender, onUiRefresh } from "./render.js";
 import { autoDetect, applyDetections, setFoundHandler } from "./detection.js";
 import { refilter } from "./detect.js";
+import { checkpoint, resetHistory } from "./history.js";
+import { deselect, removeActive, removePlate, replacePlates } from "./plates.js";
 
 let anBadge = null, badgeTimer = null, anCountEl = null;   // found-badge + persistent count chip
 
-// activate a staged plate for editing (swap it with the active quad)
-export function reselect(i){
-  const q=state.stagedPlates[i]; state.stagedPlates.splice(i,1);
-  if(state.points.length===4) state.stagedPlates.push(state.points);   // stash the current active one
-  state.points=q;
-  anStatus("Kennzeichen ausgewählt, Ecken anpassen oder Entfernen");
-  scheduleRender();
-}
-// drop the active quad (reselect a staged one first to delete that)
-function removeActive(){
-  state.points=[];
-  anStatus(state.stagedPlates.length ? `${state.stagedPlates.length} Kennzeichen markiert` : "Kennzeichen entfernt");
+// drop the active quad or the corners set so far (select a staged one first to delete that)
+function dropActive(){
+  removeActive();
+  anStatus(state.plates.length ? `${state.plates.length} Kennzeichen markiert` : "Kennzeichen entfernt");
   scheduleRender();
 }
 // big transient badge with the found count
@@ -34,36 +29,35 @@ function showFound(n){
 // persistent chip with how many plates are currently placed
 function updateCount(){
   if(!anCountEl) return;
-  const n=state.stagedPlates.length+(state.points.length===4?1:0);
+  const n=state.plates.length;
   anCountEl.textContent = n===1 ? "1 Kennzeichen gesetzt" : `${n} Kennzeichen gesetzt`;
   anCountEl.classList.toggle("zero", n===0);
 }
 // action bar buttons follow the current selection
 function updateButtons(){
-  const has4=state.points.length===4;
-  const sv=$("#anSave"); if(sv) sv.disabled = state.stagedPlates.length+(has4?1:0)===0;
+  const has4=!!state.selected;
+  const sv=$("#anSave"); if(sv) sv.disabled = state.plates.length===0;
   const ad=$("#anAdd"); if(ad) ad.disabled=!has4;
-  const rm=$("#anRemove"); if(rm) rm.disabled = state.points.length===0;
+  const rm=$("#anRemove"); if(rm) rm.disabled = !has4 && !state.draft.length;
   document.querySelectorAll(".answap").forEach(b=>b.disabled=!has4);   // reorder needs a full quad
 }
 
+// corners in normalized image coords (0..1)
+const norm = quad => quad.map(p=>({ x:+(p.x/state.NW).toFixed(6), y:+(p.y/state.NH).toFixed(6) }));
+
 export function initAnnotateHook(){
-  // annotation hook for the bb-trainer puppeteer harness: the four corners in
-  // normalized image coords (0..1), or null until all four are placed
+  // read-only hook for the bb-trainer puppeteer harness and the export checks
   window.__bb = {
     hasImage: () => state.NW>0,
-    points: () => state.points.length===4
-      ? state.points.map(p=>({ x:+(p.x/state.NW).toFixed(6), y:+(p.y/state.NH).toFixed(6) }))
-      : null,
-    // every plate as an array of 4 normalized corners (staged + active if complete)
-    quads: () => {
-      const all = state.points.length===4 ? [...state.stagedPlates, state.points] : [...state.stagedPlates];
-      return all.length
-        ? all.map(q=>q.map(p=>({ x:+(p.x/state.NW).toFixed(6), y:+(p.y/state.NH).toFixed(6) })))
-        : null;
-    },
+    // the four corners of the plate being edited, or null while none is complete
+    points: () => state.selected ? norm(state.selected.quad) : null,
+    // every plate as an array of 4 corners (staged first, the active one last), or null
+    quads: () => state.plates.length ? state.plates.map(p=>norm(p.quad)) : null,
     // optional per-image slider rating (0..1) or null if you left it untouched
     rating: () => state.ratingValue,
+    // the whole list as plain data: corners, effect settings, which plate is selected
+    plates: () => state.plates.map(p=>({ id:p.id, selected:p===state.selected, quad:norm(p.quad),
+      fx:{ ...p.fx, tpl:p.fx.tpl.id } })),
   };
 }
 
@@ -133,7 +127,7 @@ export function initAnnotate(){
   window.__bbLoad=quads=>{
     if(!state.NW||!Array.isArray(quads)||!quads.length) return;
     const toPx=q=>q.map(p=>({x:p.x*state.NW,y:p.y*state.NH}));
-    state.points=toPx(quads[0]); state.stagedPlates=quads.slice(1).map(toPx);
+    replacePlates(quads.map(toPx)); resetHistory();   // stored labels are the baseline undo returns to
     anStatus(`${quads.length} gespeicherte Ecke(n) geladen, korrigieren`);
     scheduleRender();
   };
@@ -150,9 +144,9 @@ export function initAnnotate(){
       `<span class="anr-q">${r.q}</span><span class="anr-n">${r.n||""}</span></div>`).join("");
   };
   // stage the active quad so another plate can be marked on the same image
-  const addPlate=()=>{ if(state.points.length!==4) return;
-    state.stagedPlates.push(state.points.map(p=>({...p}))); state.points=[];
-    anStatus(`${state.stagedPlates.length} Kennzeichen markiert, weiteres setzen oder Speichern`);
+  const addPlate=()=>{ if(!state.selected) return;
+    deselect();
+    anStatus(`${state.plates.length} Kennzeichen markiert, weiteres setzen oder Speichern`);
     scheduleRender(); };
   let anoBusy=false;   // true from an action until the next image finishes detecting
   const fire=a=>{
@@ -171,13 +165,13 @@ export function initAnnotate(){
   };
   window.__bbReady=()=>{ anoBusy=false; };   // harness clears busy once the next image is armed
   // reorder the active quad's corners in place (mislabel fixes)
-  const swap=(i,j)=>{ if(state.points.length!==4) return;
-    [state.points[i],state.points[j]]=[state.points[j],state.points[i]]; anStatus("Ecken getauscht"); scheduleRender(); };
-  const rotate=()=>{ if(state.points.length!==4) return;
-    state.points.push(state.points.shift()); anStatus("Ecken gedreht"); scheduleRender(); };
+  const reorder=(msg,fn)=>{ const q=state.selected?.quad; if(!q) return;
+    checkpoint(); fn(q); anStatus(msg); scheduleRender(); };
+  const swap=(i,j)=>reorder("Ecken getauscht", q=>{ [q[i],q[j]]=[q[j],q[i]]; });
+  const rotate=()=>reorder("Ecken gedreht", q=>{ q.push(q.shift()); });
   $("#anSuggest").addEventListener("click",autoDetect);
   $("#anAdd").addEventListener("click",addPlate);
-  $("#anRemove").addEventListener("click",removeActive);
+  $("#anRemove").addEventListener("click",dropActive);
   $("#anSave").addEventListener("click",()=>fire("save"));
   $("#anSkip").addEventListener("click",()=>fire("skip"));
   $("#anSwap24").addEventListener("click",()=>swap(1,3));
@@ -192,6 +186,6 @@ export function initAnnotate(){
     else if(k==="y") swap(0,2);          // 1<->3
     else if(k==="r") rotate();           // cycle corners
     else if(k==="backspace"||k==="delete"){ e.preventDefault();   // drop active quad, else last staged
-      if(state.points.length) removeActive(); else { state.stagedPlates.pop(); scheduleRender(); } }
+      if(state.selected||state.draft.length) dropActive(); else { removePlate(state.plates.at(-1)); scheduleRender(); } }
   });
 }

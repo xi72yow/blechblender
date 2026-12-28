@@ -1,49 +1,39 @@
-// draws the view canvas: document, live effect preview of the active quad and
-// the selection overlay; dom state follows through the ui refresh hooks
-import { ANNOTATE, state, settings } from "./state.js";
+// draws the view canvas: the composed photo plus the selection overlay; dom
+// state follows through the ui refresh hooks
+import { ANNOTATE, state } from "./state.js";
 import { view, vctx } from "./dom.js";
-import { doc } from "./document.js";
-import { renderEffect, plateLayer } from "./effects.js";
+import { compose, composeView } from "./document.js";
+import { activePoints, unselected } from "./plates.js";
 
 const uiHooks = [];
 export const onUiRefresh = fn => { uiHooks.push(fn); };
 export function refreshUi(){ uiHooks.forEach(fn=>fn()); }
 
+// while a corner or the whole plate is being dragged, thin the preview out
+// further so the real plate underneath stays visible to aim at
+const previewAlpha = () => (state.dragIndex>=0||state.movingQuad) ? Math.min(state.previewAlpha,0.55) : state.previewAlpha;
+
 function render(){
-  const {NW,NH,points,stagedPlates}=state;
-  vctx.setTransform(1,0,0,1,0,0);
-  vctx.clearRect(0,0,NW,NH);
-  vctx.drawImage(doc,0,0);
   if(ANNOTATE){
-    // transparent dummy-plate guide for every plate (staged + the active one if
-    // complete); with the corners right it lines up with the real plate
-    const quads = points.length===4 ? [...stagedPlates, points] : stagedPlates;
-    for(const q of quads) annoPreview(q);
+    // transparent dummy-plate guide for every plate instead of the effect; with
+    // the corners right it lines up with the real plate
+    compose(vctx, state.plates, ()=>0.3);
     drawStaged();
   }
-  else if(points.length===4){
-    if(settings.mode!=="plate") renderEffect(vctx,points,doc,settings);
-    else {
-      // while a corner or the whole plate is being dragged, thin it out further
-      // so the real plate underneath stays visible to aim at
-      const a=(state.dragIndex>=0||state.movingQuad) ? Math.min(settings.plateAlpha,0.55) : settings.plateAlpha;
-      if(a<1) plateLayer(vctx,points,doc,settings,a); else renderEffect(vctx,points,doc,settings);
-    }
-  }
+  else composeView(vctx, state.plates, state.selected ? previewAlpha() : 1);
   drawOverlay();
   if(ANNOTATE) drawStagedArrows();
   refreshUi();
 }
-function annoPreview(q){ if(q.length===4) plateLayer(vctx,q,doc,settings,0.3); }
-// annotate: thin dashed outline + number for each already-staged plate
+// annotate: thin dashed outline + number for each plate that is not being edited
 function drawStaged(){
-  const {NW,stagedPlates}=state;
-  if(!stagedPlates.length) return;
+  const {NW}=state, staged=unselected().map(p=>p.quad);
+  if(!staged.length) return;
   const s=1.35*NW/(view.getBoundingClientRect().width||NW);
   vctx.save();
   vctx.lineWidth=Math.max(1.2,1.6*s); vctx.strokeStyle="rgba(46,230,196,.55)";
   vctx.setLineDash([6*s,5*s]);
-  stagedPlates.forEach((q,i)=>{
+  staged.forEach((q,i)=>{
     vctx.beginPath(); vctx.moveTo(q[0].x,q[0].y);
     for(let k=1;k<4;k++) vctx.lineTo(q[k].x,q[k].y);
     vctx.closePath(); vctx.stroke();
@@ -57,7 +47,7 @@ function drawStaged(){
   vctx.restore();
 }
 function drawOverlay(){
-  const {NW,points,dragIndex,hoverIndex}=state;
+  const {NW,dragIndex,hoverIndex}=state, points=activePoints();
   if(points.length===0) return;
   // markers keep a constant screen size regardless of zoom or image resolution
   const s=1.35*NW/(view.getBoundingClientRect().width||NW);
@@ -104,17 +94,17 @@ function drawOverlay(){
   });
   vctx.restore();
 }
-// annotate: bold red arrow over every staged (not currently selected) plate so the
+// annotate: bold red arrow over every plate that is not being edited so the
 // ones still to check stay obvious; the active quad being edited gets none
 function drawStagedArrows(){
-  const {NW,stagedPlates}=state;
-  if(!stagedPlates.length) return;
+  const {NW}=state, staged=unselected().map(p=>p.quad);
+  if(!staged.length) return;
   const s=NW/(view.getBoundingClientRect().width||NW);   // natural px per screen px
   const L=82*s, HEAD=24*s, GAP=12*s;
   vctx.save();
   vctx.strokeStyle="#ff3b30"; vctx.fillStyle="#ff3b30";
   vctx.lineWidth=Math.max(5,8*s); vctx.lineCap="round"; vctx.lineJoin="round";
-  for(const q of stagedPlates){
+  for(const q of staged){
     const tipX=q.reduce((a,p)=>a+p.x,0)/4, tipY=Math.min(...q.map(p=>p.y))-GAP;
     const tailX=tipX-L*0.45, tailY=tipY-L;        // come in from the upper-left
     vctx.beginPath(); vctx.moveTo(tailX,tailY); vctx.lineTo(tipX,tipY); vctx.stroke();
