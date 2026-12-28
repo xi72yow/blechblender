@@ -1,7 +1,7 @@
 # Build context is the project directory:
 #   podman build -f Containerfile -t blechblender .
 
-FROM dhi.io/node:25-debian13-dev AS build
+FROM registry.opencode.de/oci-community/images/attek-solutions-gmbh/nodejs-builder:24-main-amd64@sha256:9d7873af37602f90b1927b8be8fa3b03ce0c547861f17c338cb20f533a013e6f AS build
 WORKDIR /app
 RUN npm install -g pnpm@10
 COPY package.json pnpm-lock.yaml ./
@@ -30,7 +30,7 @@ COPY vite.config.js index.html ./
 COPY src/ ./src/
 RUN rm -rf dist && pnpm exec vite build
 
-FROM dhi.io/node:25-debian13
+FROM registry.opencode.de/oci-community/images/attek-solutions-gmbh/nodejs:24-main-amd64@sha256:b8c701215427785e856030e02a78138ba7968c020a667a6c2c5396c9b9e1c4bb
 WORKDIR /app
 COPY --from=build /app/dist ./dist
 COPY serve.mjs ./serve.mjs
