@@ -23,9 +23,6 @@ function getPose(){
   return posePromise;
 }
 
-// preload weights so the first detect isn't slow
-export function warmDetector(){ getPose().catch(()=>{}); }
-
 // true once a pose model has loaded; false if none is present (detection is a
 // premium feature not shipped in the public build). the UI gates on this.
 export async function detectorReady(){ return (await getPose()) != null; }
