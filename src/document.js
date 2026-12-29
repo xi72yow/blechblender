@@ -52,8 +52,11 @@ export function exportCanvas(plates){
   compose(c.getContext("2d"), plates);
   return c;
 }
-export function downloadJpeg(plates){
+const exportName = sourceName =>
+  sourceName ? sourceName.replace(/\.[^.]*$/,"")+"-anonymisiert.jpg" : "kennzeichen-anonym.jpg";
+
+export function downloadJpeg(plates, sourceName){
   exportCanvas(plates).toBlob(b=>{ const a=$("#dl"); a.href=URL.createObjectURL(b);
-    a.download="kennzeichen-anonym.jpg"; a.click();
+    a.download=exportName(sourceName); a.click();
     setTimeout(()=>URL.revokeObjectURL(a.href),4000); },"image/jpeg",0.95);
 }

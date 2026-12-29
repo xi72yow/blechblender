@@ -8,8 +8,8 @@ import { resetView } from "./viewport.js";
 import { scheduleRender } from "./render.js";
 import { autoDetect, forgetOutcome } from "./detection.js";
 
-export function loadImage(img){
-  state.NW=img.naturalWidth; state.NH=img.naturalHeight;
+export function loadImage(img, name=null){
+  state.NW=img.naturalWidth; state.NH=img.naturalHeight; state.sourceName=name;
   loadDocument(img);
   view.width=state.NW; view.height=state.NH;
   replacePlates([]); resetHistory(); forgetOutcome();
@@ -21,20 +21,20 @@ export function loadImage(img){
 }
 
 // a photo the user opens goes through the detection, wherever it comes from
-export function openPhoto(img){ loadImage(img); autoDetect(); }
+export function openPhoto(img, name=null){ loadImage(img, name); autoDetect(); }
 
 // back to the start page (the tour leaves its demo image this way)
 export function unloadImage(){
-  state.NW=0; state.NH=0; replacePlates([]); resetHistory(); forgetOutcome();
+  state.NW=0; state.NH=0; state.sourceName=null; replacePlates([]); resetHistory(); forgetOutcome();
   $("#dims").textContent="";
   resetView(); scheduleRender();
 }
 
-function handleFile(f){ if(!f||!f.type.startsWith("image/"))return;
+function handleFile(f, name=f?.name){ if(!f||!f.type.startsWith("image/"))return;
   window.__bbLog?.("- image -");
   const t0=performance.now();
   const img=new Image();
-  img.onload=()=>{ window.__bbLog?.("decode", performance.now()-t0); openPhoto(img); };
+  img.onload=()=>{ window.__bbLog?.("decode", performance.now()-t0); openPhoto(img, name); };
   img.src=URL.createObjectURL(f); }
 
 export function initImageInput(){
@@ -49,5 +49,6 @@ export function initImageInput(){
   window.addEventListener("dragleave",e=>{ if(!e.relatedTarget) hot(false); });
   window.addEventListener("drop",e=>{ e.preventDefault(); hot(false); handleFile(e.dataTransfer.files[0]); });
   window.addEventListener("paste",e=>{ const it=[...(e.clipboardData?.items||[])].find(i=>i.type.startsWith("image/"));
-    if(it) handleFile(it.getAsFile()); });
+    // browsers name every pasted image "image.png", which says nothing about the photo
+    if(it) handleFile(it.getAsFile(), null); });
 }

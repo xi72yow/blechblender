@@ -8,6 +8,7 @@ export const ANNOTATE = new URLSearchParams(location.search).has("annotate");
 // the ui. plates, selection and draft change through plates.js
 export const state = {
   NW:0, NH:0,              // natural dimensions
+  sourceName:null,         // file name of the opened photo, null for pasted or sample images
   plates:[],               // [{id, quad:[4 x {x,y}], fx}] in paint order, natural coords
   selected:null,           // plate being edited; always the last (topmost) entry
   draft:[],                // 0..3 corners of a plate that is being marked

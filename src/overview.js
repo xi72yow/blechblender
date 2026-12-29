@@ -58,7 +58,7 @@ function drawCloseUps(){
 let gate = null;
 function requestDownload(){
   gate = state.draft.length ? "draft" : state.plates.length ? null : "empty";
-  if(!gate) downloadJpeg(state.plates);
+  if(!gate) downloadJpeg(state.plates, state.sourceName);
   refreshUi();
 }
 function showGate(){
@@ -121,7 +121,7 @@ export function initOverview(){
   $("#addPlate").addEventListener("click",markAnother);
   $("#download").addEventListener("click",requestDownload);
   $("#dlDropDraft").addEventListener("click",act(removeActive));
-  $("#dlAnyway").addEventListener("click",()=>{ gate=null; downloadJpeg(state.plates); refreshUi(); });
+  $("#dlAnyway").addEventListener("click",()=>{ gate=null; downloadJpeg(state.plates, state.sourceName); refreshUi(); });
   initPeek();
   onUiRefresh(update);
 }
