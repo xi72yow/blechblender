@@ -5,10 +5,12 @@
 // Auth is plain user OAuth (browser once, token in the OS keyring), see drive.mjs.
 //
 // usage: node tools/backup.mjs --name <job> [--keep 7]
-//          [--latest <file>] [--public] <path> [path ...]
+//          [--latest <file>] [--public] [path ...]
 //   --latest   also upload this single file on its own, replacing the content of
 //              the SAME drive file every run so its id and download url stay
 //              stable (for a dockerfile that pulls the newest model)
+//   with no path given only --latest is refreshed: no snapshot, no rotation, so a
+//   model-only push cannot push dataset snapshots out of the retention window
 //   --public   give that latest file "anyone with the link may read" so an
 //              unauthenticated build can fetch it
 
@@ -97,35 +99,41 @@ async function prune(drive, folderId, name, keep) {
 
 async function main() {
   const { name, keep, latest, pub, paths } = parseArgs(process.argv.slice(2));
-  if (!name || !paths.length)
+  if (!name || (!paths.length && !latest))
     die("usage: node tools/backup.mjs --name <job> [--keep 7] "
-      + "[--latest <file>] [--public] <path> [path ...]");
+      + "[--latest <file>] [--public] [path ...]");
 
   const present = paths.filter(p => {
     if (existsSync(p)) return true;
     console.warn(`skipping (does not exist): ${p}`);
     return false;
   });
-  if (!present.length) die("none of the given paths exist, nothing to back up");
+  if (paths.length && !present.length) die("none of the given paths exist, nothing to back up");
 
   const drive = await connect();
   const folderId = await folderFor(drive, name);
 
-  const stamp = new Date().toISOString().slice(0, 16).replace(/:/g, "-");
-  const fname = `${name}-${stamp}.zip`;
-  console.log(`packing ${present.join(", ")} -> ${fname}`);
+  if (present.length) {
+    const stamp = new Date().toISOString().slice(0, 16).replace(/:/g, "-");
+    const fname = `${name}-${stamp}.zip`;
+    console.log(`packing ${present.join(", ")} -> ${fname}`);
 
-  const { data: up } = await drive.files.create({
-    requestBody: { name: fname, parents: [folderId] },
-    media: { mimeType: "application/zip", body: zipStream(present) },
-    fields: "id,name,size",
-  });
-  console.log(`uploaded ${up.name}  (${mb(Number(up.size || 0))})`);
+    const { data: up } = await drive.files.create({
+      requestBody: { name: fname, parents: [folderId] },
+      media: { mimeType: "application/zip", body: zipStream(present) },
+      fields: "id,name,size",
+    });
+    console.log(`uploaded ${up.name}  (${mb(Number(up.size || 0))})`);
+  } else {
+    console.log(`latest-only run: no snapshot, retention untouched`);
+  }
 
   if (latest) {
     if (existsSync(latest)) await upsertLatest(drive, folderId, latest, pub);
     else console.warn(`skipping --latest (does not exist): ${latest}`);
   }
+
+  if (!present.length) return console.log(`done: refreshed ${basename(latest)} in drive folder "${name}"`);
 
   const { total, dropped } = await prune(drive, folderId, name, keep);
   console.log(`done: ${Math.min(total, keep)} snapshot(s) kept`

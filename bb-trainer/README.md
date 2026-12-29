@@ -51,15 +51,19 @@ SAMPLE=25 npm run review             # 25 random spot-checks
 ```
 
 Backup — dataset (photos, labels, ratings, seen) + the shipped pose model live in
-Google Drive, not git (retrains would bloat history). rclone runs in a container:
+Google Drive, not git (retrains would bloat history). Own node tool in `tools/`,
+run from the repo root; consent once in the browser, the refresh token then sits
+in the OS keyring:
 
 ```bash
-npm run drive:config   # ONE-TIME: interactive rclone setup, create a "gdrive" remote
-npm run backup         # push dataset + public/plate-pose.onnx to Drive
-npm run restore        # pull them back (needed on a fresh clone / before a deploy build)
+npm run backup         # snapshot zip (dataset + ratings + seen + model), keeps the newest 7
+npm run backup:model   # model only: same drive id, no snapshot, no rotation
+npm run restore        # pull the newest snapshot back (fresh clone / before a deploy build)
+npm run restore:list   # show the snapshots, newest first
 ```
 
-Override the target with `GDRIVE_REMOTE=gdrive:some/path`. Detection is pose-only:
+`npm run backup:model` keeps the model's drive id stable, so the `MODEL_URL`
+build arg picks up every retrain without a change. Detection is pose-only:
 without a restored model the app just has no auto-suggest (mark corners by hand).
 
 Typical loop: `npm run label` until you have more samples, occasionally

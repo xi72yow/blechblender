@@ -9,7 +9,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { google } from "googleapis";
 import { authenticate } from "@google-cloud/local-auth";
-import { Entry } from "@napi-rs/keyring";
+import { entry } from "./keyring.mjs";
 
 export const SCOPES = ["https://www.googleapis.com/auth/drive.file"];
 const KEY_SERVICE = "drive-backup";
@@ -21,16 +21,14 @@ export const die = m => { console.error(`\n${m}\n`); process.exit(1); };
 export const mb = b => (b / 1024 / 1024).toFixed(1) + " MB";
 export const esc = s => s.replace(/'/g, "\\'");   // drive queries are single quoted
 
-// the refresh token lives in the OS keyring (gnome-keyring via the secret service
-// on linux, keychain on macos, credential vault on windows), never in a file
-const entry = () => new Entry(KEY_SERVICE, KEY_ACCOUNT);
+// the refresh token lives in the OS keyring, never in a file. own pure-js secret
+// service client (keyring.mjs) instead of a native module, so this folder stays
+// copyable without a per-platform prebuild. linux only, which is what we run.
+const slot = entry(KEY_SERVICE, KEY_ACCOUNT);
 export const keyring = {
-  get() {
-    try { return entry().getPassword() || null; }
-    catch { return null; }   // nothing stored yet, or the keyring is locked
-  },
-  set(token) {
-    try { entry().setPassword(token); }
+  get: () => slot.get(),
+  async set(token) {
+    try { await slot.set(token); }
     catch (e) {
       die(`could not write to the keyring: ${e.message}\nis the login keyring unlocked?`);
     }
@@ -57,14 +55,14 @@ export async function getAuth() {
   const raw = JSON.parse(readFileSync(CLIENT, "utf8"));
   const cfg = raw.installed || raw.web || die("unexpected client json shape");
 
-  let rt = keyring.get();
+  let rt = await keyring.get();
   if (!rt) {
     console.log("no token in the keyring yet, opening the browser for consent ...");
     const tmp = await authenticate({ keyfilePath: CLIENT, scopes: SCOPES });
     rt = tmp.credentials?.refresh_token;
     if (!rt) die("google returned no refresh token. remove this app under\n"
       + "https://myaccount.google.com/permissions and run again.");
-    keyring.set(rt);
+    await keyring.set(rt);
     console.log("refresh token stored in the keyring");
   }
   return clientFor(cfg, rt);
