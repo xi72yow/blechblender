@@ -3,7 +3,8 @@
 
 FROM registry.opencode.de/oci-community/images/attek-solutions-gmbh/nodejs-builder:24-main-amd64@sha256:9d7873af37602f90b1927b8be8fa3b03ce0c547861f17c338cb20f533a013e6f AS build
 WORKDIR /app
-RUN npm install -g pnpm@10
+# the builder image ships pnpm as a corepack shim (unpinned = latest major)
+RUN corepack install -g pnpm@10
 COPY package.json pnpm-lock.yaml ./
 RUN pnpm install --frozen-lockfile
 
@@ -37,4 +38,5 @@ COPY serve.mjs ./serve.mjs
 EXPOSE 3000
 HEALTHCHECK --interval=10s --timeout=3s --start-period=5s --retries=3 \
   CMD ["node", "-e", "fetch('http://localhost:3000/').then(r=>{process.exit(r.ok?0:1)}).catch(()=>process.exit(1))"]
-CMD ["node", "serve.mjs"]
+# the runtime image's entrypoint is already /usr/bin/node
+CMD ["serve.mjs"]

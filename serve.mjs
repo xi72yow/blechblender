@@ -22,7 +22,7 @@ const MIME = {
   ".onnx": "application/octet-stream",
 };
 
-createServer(async (req, res) => {
+const server = createServer(async (req, res) => {
   try {
     const url = new URL(req.url, "http://x");
     let path = normalize(url.pathname).replace(/^(\.\.[/\\])+/, "");
@@ -40,3 +40,8 @@ createServer(async (req, res) => {
     res.end("404");
   }
 }).listen(PORT, () => console.log(`listening on :${PORT}`));
+
+// node as pid 1 has no default signal handling, so stop/redeploy would hang until sigkill
+for (const signal of ["SIGTERM", "SIGINT"]) {
+  process.once(signal, () => server.close(() => process.exit(0)));
+}
