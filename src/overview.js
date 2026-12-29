@@ -8,11 +8,13 @@ import { pristine } from "./history.js";
 import { listed, removePlate, removeActive, editFx } from "./plates.js";
 import { screen, adjustPlate, markAnother } from "./screen.js";
 
-const PLATE_ON_CARD = 110;     // css px a plate is wide in its close-up, at most half the card
+// how much of its close-up a plate takes up, across and upright
+const PLATE_ON_CARD = 110;     // a single card shows the plate in its surroundings: css px across, at most half
+const PLATE_IN_ROW = 0.86;     // the rows of several plates crop to the plate, so that its text can be read
 
 function card(plate, n){
   const li=document.createElement("li");
-  li.className="card"; li.dataset.id=plate.id; li.dataset.n=n;
+  li.className="card"; li.dataset.id=plate.id;
   li.innerHTML=`<canvas class="thumb" role="img" aria-label="Nahansicht von Kennzeichen ${n}"></canvas>`
     + `<div class="bar"><span class="name">Kennzeichen ${n}</span>`
     + `<button class="btn sm" data-act="adjust" aria-label="Kennzeichen ${n} anpassen">Anpassen</button>`
@@ -29,23 +31,25 @@ function showCards(plates){
   ul.replaceChildren(...plates.map((p,i)=>card(p,i+1)));
   if(focusInside) (ul.querySelector("button")||$("#addPlate")).focus();
 }
-// the part of the photo a card shows: the plate with its surroundings, inside the photo
-function cutOut(quad, aspect, zoomOut){
+// the part of the photo a close-up shows: the plate takes up at most the given
+// share of it across and upright, and the cut stays inside the photo
+function cutOut(quad, aspect, across, upright){
   const {NW,NH}=state, xs=quad.map(p=>p.x), ys=quad.map(p=>p.y);
   const x0=Math.min(...xs), x1=Math.max(...xs), y0=Math.min(...ys), y1=Math.max(...ys);
-  const w=Math.min(NW, NH*aspect, Math.max((x1-x0)*zoomOut, (y1-y0)*2*aspect)), h=w/aspect;
+  const w=Math.min(NW, NH*aspect, Math.max((x1-x0)/across, (y1-y0)/upright*aspect)), h=w/aspect;
   return { x:Math.max(0,Math.min(NW-w,(x0+x1)/2-w/2)), y:Math.max(0,Math.min(NH-h,(y0+y1)/2-h/2)), w, h };
 }
 // close-ups are cut from the view, which holds the composed photo (unless the original is peeked at)
 function drawCloseUps(){
   if(state.peek) return;
-  const scale=window.devicePixelRatio||1;
+  const scale=window.devicePixelRatio||1, rows=$("#plateList").classList.contains("many");
   for(const li of $("#plateList").children){
     const plate=state.plates.find(p=>p.id===+li.dataset.id), thumb=li.firstElementChild;
     const w=Math.round(thumb.clientWidth*scale), h=Math.round(thumb.clientHeight*scale);
     if(!plate || !w || !h) continue;
     if(thumb.width!==w || thumb.height!==h){ thumb.width=w; thumb.height=h; }
-    const c=cutOut(plate.quad, w/h, thumb.clientWidth/Math.min(PLATE_ON_CARD,thumb.clientWidth/2));
+    const c=rows ? cutOut(plate.quad, w/h, PLATE_IN_ROW, PLATE_IN_ROW)
+                 : cutOut(plate.quad, w/h, Math.min(PLATE_ON_CARD/thumb.clientWidth, 0.5), 0.5);
     thumb.getContext("2d").drawImage(view, c.x,c.y,c.w,c.h, 0,0,w,h);
   }
 }

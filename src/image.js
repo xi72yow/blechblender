@@ -20,6 +20,9 @@ export function loadImage(img){
   scheduleRender();
 }
 
+// a photo the user opens goes through the detection, wherever it comes from
+export function openPhoto(img){ loadImage(img); autoDetect(); }
+
 // back to the start page (the tour leaves its demo image this way)
 export function unloadImage(){
   state.NW=0; state.NH=0; replacePlates([]); resetHistory(); forgetOutcome();
@@ -31,7 +34,7 @@ function handleFile(f){ if(!f||!f.type.startsWith("image/"))return;
   window.__bbLog?.("- image -");
   const t0=performance.now();
   const img=new Image();
-  img.onload=()=>{ window.__bbLog?.("decode", performance.now()-t0); loadImage(img); autoDetect(); };
+  img.onload=()=>{ window.__bbLog?.("decode", performance.now()-t0); openPhoto(img); };
   img.src=URL.createObjectURL(f); }
 
 export function initImageInput(){

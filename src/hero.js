@@ -1,11 +1,12 @@
-// the start page: wording that follows whether detection is on, and the proof,
+// the start page: wording that follows whether detection is on, the sample photo to try, and the proof,
 // the demo photo's plate before and after, the latter painted by the real renderer
 import { ANNOTATE, defaults } from "./state.js";
 import { $ } from "./dom.js";
 import { onUiRefresh } from "./render.js";
 import { detectionOff } from "./detection.js";
 import { renderEffect } from "./effects.js";
-import { loadDemo, DEMO_PLATE } from "./demo.js";
+import { loadDemo, demoQuad } from "./demo.js";
+import { openPhoto } from "./image.js";
 
 const COPY = {
   auto:{ title:"Kennzeichen verdecken.<br><em>Automatisch, in Sekunden.</em>",
@@ -34,11 +35,14 @@ export async function paintProof(){
   const img=ANNOTATE ? null : await loadDemo();
   if(!img) return;
   const canvasOf=()=>Object.assign(document.createElement("canvas"),{ width:img.naturalWidth, height:img.naturalHeight });
-  const before=canvasOf(), after=canvasOf(), quad=DEMO_PLATE.map(([u,v])=>({ x:u*before.width, y:v*before.height }));
+  const before=canvasOf(), after=canvasOf(), quad=demoQuad(before.width,before.height);
   before.getContext("2d").drawImage(img,0,0);
   after.getContext("2d").drawImage(img,0,0);
   renderEffect(after.getContext("2d"), quad, before, {...defaults});
   cutOut($("#proofBefore"), before); cutOut($("#proofAfter"), after);
 }
 
-export function initHero(){ onUiRefresh(showCopy); }
+export function initHero(){
+  onUiRefresh(showCopy);
+  $("#sample").addEventListener("click",async()=>{ const img=await loadDemo(); if(img) openPhoto(img); });
+}

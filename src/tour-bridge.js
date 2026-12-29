@@ -1,84 +1,39 @@
-// guided tour bridge: the tour drives a demo image + point animation through
-// this small api so it can teach the core interaction without touching a
-// user's own image
+// guided tour bridge: the tour stages a demo photo through this small api, so it
+// can show the way through the app without touching a user's own photo
 import { ANNOTATE, state } from "./state.js";
-import { centreOn, resetView, glide } from "./viewport.js";
 import { scheduleRender, refreshUi } from "./render.js";
-import { detectOn } from "./detection.js";
+import { detectionOff } from "./detection.js";
 import { loadImage, unloadImage } from "./image.js";
-import { resetHistory } from "./history.js";
-import { activePoints, replacePlates, placePoint } from "./plates.js";
+import { addPlates } from "./plates.js";
+import { finishAdjust } from "./screen.js";
 import { initTour } from "./tour.js";
-import { loadDemo } from "./demo.js";
+import { loadDemo, demoQuad } from "./demo.js";
 
-// tunable demo values (normalized 0..1)
-const DEMO_QUAD=[[0.074,0.552],[0.194,0.549],[0.196,0.598],[0.075,0.602]];
-const DEMO_FOCUS={zoom:5, cx:0.135, cy:0.575};   // zoom + center the demo homes in on
-let demoTimers=[], demoCycle=0;
-const clearDemoAnim=()=>{ demoTimers.forEach(clearTimeout); demoTimers=[]; };
-const demoPts=()=>DEMO_QUAD.map(([u,v])=>({x:u*state.NW,y:v*state.NH}));
-// the demo plates are staged, not edited: no undo steps pile up behind the tour
-function showDemo(quads){ replacePlates(quads); resetHistory(); scheduleRender(); }
-async function tourLoadDemo(){ const img=await loadDemo(); if(img) loadImage(img); }
-// smoothly move a normalized image point to the stage center at a given zoom
-function tourFocus(){ const {zoom,cx,cy}=DEMO_FOCUS; glide(()=>centreOn(cx*state.NW,cy*state.NH,zoom)); }
-function tourReset(){ glide(resetView); }
-function tourShowPoints(kind){
-  clearDemoAnim();
-  if(!state.NW) return;
-  if(kind==="none"){ showDemo([]); tourReset(); return; }
-  // zoom onto the plate so it is readable on mobile. with the plate up first:
-  // the stage has another size once the ui shows the adjust screen
-  if(kind==="all"){ showDemo([demoPts()]); refreshUi(); tourFocus(); return; }
-  tourFocus();
-  loopCorners();                     // repeat while the step stays active
+let photo=null, staged=null;   // the demo photo, and its plate while the demo is up
+const demoUp = () => !!staged && state.plates.includes(staged);
+
+// "empty": the start page. "result": the demo photo with its plate covered, as the
+// detection leaves it. staged, not edited: no detection runs, no undo step piles
+// up. a photo the user dropped onto the page meanwhile is left alone
+function showDemo(kind){
+  if(kind==="empty"){ if(demoUp()) unloadImage(); }
+  else if(!state.NW && photo){
+    loadImage(photo);
+    [staged]=addPlates([demoQuad(state.NW,state.NH)]);
+  }
+  scheduleRender(); refreshUi();
 }
-// ease a corner from its current spot to a target over dur ms (start captured
-// on the first frame so it works within the scheduled timeline)
-function tweenTo(i,target,startMs,dur){
-  const n=Math.max(1,Math.round(dur/40)); let from=null;
-  for(let f=0;f<=n;f++) demoTimers.push(setTimeout(()=>{
-    const pts=activePoints();
-    if(pts.length<4) return;
-    if(f===0) from={x:pts[i].x,y:pts[i].y};
-    if(!from) return;
-    const t=f/n, e=t<0.5?2*t*t:1-Math.pow(-2*t+2,2)/2;   // easeInOut
-    pts[i]={x:from.x+(target.x-from.x)*e, y:from.y+(target.y-from.y)*e};
-    scheduleRender();
-  },startMs+f*40));
-}
-// a point pushed radially outward from the quad center
-function outward(i,k){
-  const q=demoPts(), cx=(q[0].x+q[1].x+q[2].x+q[3].x)/4, cy=(q[0].y+q[1].y+q[2].y+q[3].y)/4;
-  const dx=q[i].x-cx, dy=q[i].y-cy, dl=Math.hypot(dx,dy)||1;
-  return {x:q[i].x+dx/dl*state.NW*k, y:q[i].y+dy/dl*state.NW*k};
-}
-// one cycle: place corners, drag one corner out and leave it, drag another out,
-// then move both back onto the plate. rotating which corners move each cycle
-// keeps it varied and shows every corner is freely draggable
-function loopCorners(){
-  const q=demoPts();
-  const A=demoCycle%4, B=(demoCycle+2)%4; demoCycle++;   // two opposite corners, rotating
-  showDemo([]);
-  let t=350;
-  q.forEach((p,i)=>demoTimers.push(setTimeout(()=>{ placePoint({x:p.x,y:p.y}); scheduleRender(); },t+i*440)));
-  t+=4*440+550;
-  tweenTo(A, outward(A,0.028), t, 550); t+=550+750;      // drag A out, leave it
-  tweenTo(B, outward(B,0.028), t, 550); t+=550+900;      // then drag B out, leave it
-  tweenTo(A, q[A], t, 500); tweenTo(B, q[B], t, 500); t+=500+950;   // both snap back
-  demoTimers.push(setTimeout(loopCorners, t));           // loop
-}
-function tourClearDemo(){
-  clearDemoAnim();
-  unloadImage();
+function leaveAdjust(){
+  if(!state.selected) return;
+  finishAdjust(); refreshUi();
 }
 
 export function initTourBridge(){
   if(!ANNOTATE) initTour({
     hasImage:()=>state.NW>0,
-    loadDemo:tourLoadDemo,
-    showPoints:tourShowPoints,
-    clearDemo:tourClearDemo,
-    detects:()=>detectOn(),   // tour wording follows the rollout phase
+    loadDemo:async()=>{ photo=await loadDemo(); },
+    showDemo,
+    leaveAdjust,
+    detects:()=>!detectionOff(),   // tour wording follows whether detection is on
   });
 }

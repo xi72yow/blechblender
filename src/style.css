@@ -75,6 +75,7 @@ header .sub{display:none;font-size:12px;color:var(--muted);font-family:var(--mon
   border:2px dashed #3b4250;border-radius:18px;padding:22px;display:flex;align-items:center;gap:18px;
   background:#ffffff05;transition:border-color .15s,background .15s;
 }
+.dropzone .col{display:flex;flex-direction:column;gap:4px;align-items:flex-start}
 .dropzone small{color:var(--muted);font-size:13.5px}
 body.dropping .dropzone{border-color:var(--accent);background:#2ee6c40d}
 body.dropping .stage::after{
@@ -178,23 +179,25 @@ body[data-screen=search] .ok .ic{display:none}
   #view.gliding{transition:none}
 }
 
-.cards{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:10px}
-.card{position:relative;border:1px solid var(--line);border-radius:14px;overflow:hidden;background:var(--panel2)}
+.cards{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:10px;counter-reset:plate}
+.card{counter-increment:plate;position:relative;border:1px solid var(--line);border-radius:14px;overflow:hidden;background:var(--panel2)}
 .card .thumb{display:block;width:100%;height:118px;cursor:pointer}
 /* the number the plate carries in the photo */
-.card::before{
-  content:attr(data-n);position:absolute;left:8px;top:8px;width:22px;height:22px;border-radius:50%;
+.card::before,.cards.many .name::before{
+  content:counter(plate);width:22px;height:22px;border-radius:50%;flex:none;
   background:var(--accent);color:var(--accent-ink);font-size:13px;font-weight:700;display:grid;place-items:center;
 }
+.card::before{position:absolute;left:8px;top:8px}
 .card .bar{display:flex;align-items:center;gap:8px;padding:9px 10px 9px 14px;font-weight:600;font-size:14.5px}
 .card .name{flex:1}
 .card .btn.sm{background:var(--panel)}
 .card .x{color:var(--warn);width:36px;padding:0}
-/* several plates: slim rows, the close-up beside the actions */
-.cards.many .card{display:grid;grid-template-columns:132px 1fr;height:84px}
-.cards.many .thumb{height:84px}
+/* several plates: slim rows, the close-up cropped to the plate, its number beside the name */
+.cards.many .card{display:grid;grid-template-columns:156px 1fr;height:84px}
+.cards.many .card::before{content:none}
+.cards.many .thumb{height:100%}
 .cards.many .bar{flex-wrap:wrap;align-content:center;gap:6px 8px;padding:0 10px 0 12px}
-.cards.many .name{flex:1 0 100%}
+.cards.many .name{flex:1 0 100%;display:flex;align-items:center;gap:8px}
 
 .lbl{font-size:13.5px;font-weight:600;margin-bottom:8px;display:block}
 .lbl small{font-weight:400;color:var(--muted);margin-left:6px}
@@ -272,7 +275,8 @@ select.txt,#holderText{width:100%}
   .hero{display:flex;flex-direction:column;align-items:stretch;justify-content:flex-start;gap:20px;padding:22px 16px 16px;overflow:auto}
   .hero h2{font-size:27px;margin-bottom:8px}
   .hero .lead{font-size:15px;margin-bottom:16px}
-  .dropzone{flex-direction:column;align-items:stretch;border:0;padding:0;background:none;gap:10px}
+  .dropzone{flex-direction:column;align-items:stretch;border:0;padding:0;background:none;gap:6px}
+  .dropzone .col{align-items:center}
   .trust{justify-content:center;margin-top:14px;font-size:13.5px}
   .ba{height:112px}
   .proof{gap:8px}
@@ -299,10 +303,9 @@ select.txt,#holderText{width:100%}
   .card .thumb{height:104px}
   .btn.sm{height:44px}
   .card .x{width:44px}
-  .cards.many .card{grid-template-columns:120px 1fr;height:60px}
-  .cards.many .thumb{height:60px}
-  .cards.many .bar{flex-wrap:nowrap;justify-content:flex-end}
-  .cards.many .name{display:none}
+  .cards.many .card{height:76px}
+  .cards.many .bar{gap:2px 8px}
+  .cards.many .name{font-size:13.5px}
   /* text buttons keep their look and get a finger-sized target */
   .link,.back,.more summary{min-height:44px;display:inline-flex;align-items:center}
   .back{margin:-10px 0}
