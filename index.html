@@ -5,140 +5,168 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Kennzeichen-Retusche</title>
 </head>
-<body>
-<header>
-  <h1>Kennzeichen-Retusche</h1>
-  <span class="sub" id="dims">kein Bild geladen</span>
-  <button class="help-btn" id="tourBtn" title="Anleitung anzeigen" aria-label="Anleitung anzeigen">?</button>
-</header>
+<body data-screen="empty">
+<svg hidden>
+  <symbol id="i-photo" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="m4 17 5-4 4 3 3-2 4 3"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3 5 6v5c0 4.5 3 8 7 10 4-2 7-5.5 7-10V6z"/><path d="m9 12 2 2 4-4"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 5v14m-6-6 6 6 6-6"/></symbol>
+  <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/></symbol>
+  <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v11m-5-5 5 5 5-5M5 20h14"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></symbol>
+  <symbol id="i-back" viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></symbol>
+  <symbol id="i-corners" viewBox="0 0 24 24"><path d="M5 9V5h4M19 9V5h-4M5 15v4h4M19 15v4h-4"/></symbol>
+  <symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></symbol>
+  <symbol id="i-redo" viewBox="0 0 24 24"><path d="m15 14 5-5-5-5"/><path d="M20 9H10a6 6 0 0 0 0 12h3"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+</svg>
 
-<div class="wrap">
-  <div class="stage" id="stage">
-    <div class="drop" id="drop">
-      <strong>Foto hierher ziehen</strong>
-      lade dein Original (volle Auflösung), es verlässt deinen Rechner nicht.
-      <label class="pick">Bild auswählen<input id="file" type="file" accept="image/*" hidden></label>
+<header>
+  <div class="brand"><i aria-hidden="true"></i><h1>Kennzeichen-Retusche</h1></div>
+  <span class="sub" id="dims"></span>
+  <span class="sp"></span>
+  <button class="btn ghost" id="newPhoto" data-s="search overview adjust mark" aria-label="Neues Foto" title="Neues Foto">
+    <svg class="ic" aria-hidden="true"><use href="#i-photo"/></svg><span class="hide-m">Neues Foto</span>
+  </button>
+  <button class="btn ghost icon" id="tourBtn" title="Anleitung anzeigen" aria-label="Anleitung anzeigen">?</button>
+</header>
+<input id="file" type="file" accept="image/*" hidden>
+
+<main class="hero" data-s="empty">
+  <div class="pitch">
+    <h2 id="heroTitle">Kennzeichen verdecken.<br><em>Automatisch, in Sekunden.</em></h2>
+    <p class="lead" id="heroLead">Foto laden, die Erkennung findet und verdeckt jedes Kennzeichen. Du schaust kurz drauf und lädst herunter.</p>
+    <div class="dropzone" id="drop">
+      <button class="btn primary big" id="pick">Foto auswählen</button>
+      <small class="hide-m">oder hierher ziehen, oder mit Strg + V einfügen</small>
     </div>
-    <canvas id="view"></canvas>
-    <div class="hint" id="hint"></div>
-    <div class="zoomctl" id="zoomctl">
-      <button id="zoomIn" aria-label="Vergrössern" title="Vergrössern">+</button>
-      <button id="zoomFit" aria-label="Einpassen" title="Einpassen"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
-      <button id="zoomOut" aria-label="Verkleinern" title="Verkleinern">−</button>
+    <p class="trust"><svg class="ic" aria-hidden="true"><use href="#i-shield"/></svg>Kein Upload. Dein Foto verlässt dein Gerät nicht.</p>
+  </div>
+  <div class="proof" aria-hidden="true">
+    <div class="ba"><canvas id="proofBefore" width="920" height="316"></canvas><span class="tag">Vorher</span></div>
+    <div class="arrow"><svg class="ic"><use href="#i-down"/></svg></div>
+    <div class="ba"><canvas id="proofAfter" width="920" height="316"></canvas><span class="tag">Nachher</span></div>
+    <ol class="flow hide-m">
+      <li><b>1</b>Foto laden</li><li><b>2</b><span id="heroStep">wird automatisch verdeckt</span></li><li><b>3</b>Herunterladen</li>
+    </ol>
+  </div>
+</main>
+
+<div class="work" data-s="search overview adjust mark">
+  <div class="stage" id="stage">
+    <canvas id="view" role="img" aria-label="Dein Foto"></canvas>
+    <canvas id="marks" aria-hidden="true"></canvas>
+    <p class="banner" data-s="adjust mark">
+      <svg class="ic" aria-hidden="true"><use href="#i-corners"/></svg><span id="hint"></span>
+    </p>
+    <button class="peek" id="peek" data-s="overview" aria-pressed="false">
+      <svg class="ic" aria-hidden="true"><use href="#i-eye"/></svg>Gedrückt halten: Original zeigen
+    </button>
+    <div class="tools history" id="history" hidden>
+      <button id="undo" aria-label="Rückgängig" title="Rückgängig" disabled><svg class="ic" aria-hidden="true"><use href="#i-undo"/></svg></button>
+      <button id="redo" aria-label="Wiederholen" title="Wiederholen" disabled><svg class="ic" aria-hidden="true"><use href="#i-redo"/></svg></button>
+    </div>
+    <div class="tools zoom" id="zoomctl">
+      <button id="zoomIn" aria-label="Vergrößern" title="Vergrößern"><svg class="ic" aria-hidden="true"><use href="#i-plus"/></svg></button>
+      <button id="zoomFit" aria-label="Ganzes Foto zeigen" title="Ganzes Foto zeigen"><svg class="ic" aria-hidden="true"><use href="#i-corners"/></svg></button>
+      <button id="zoomOut" aria-label="Verkleinern" title="Verkleinern"><svg class="ic" aria-hidden="true"><use href="#i-minus"/></svg></button>
     </div>
   </div>
 
-  <aside class="panel">
-    <div class="group">
-      <span class="label">Effekt</span>
-      <div class="seg" id="modes">
-        <button data-mode="bar" title="Schwarzer Balken">
-          <svg viewBox="0 0 24 24"><rect x="3" y="9" width="18" height="6" rx="1"/></svg>Balken
-        </button>
-        <button data-mode="blur" title="Unscharf">
-          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M8 12h.01M12 9v.01M16 12h.01M12 15h.01"/></svg>Unscharf
-        </button>
-        <button data-mode="plate" class="on" title="Dummy-Kennzeichen">
-          <svg viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="10" rx="1.5"/><path d="M7 7v10"/></svg>Kennz.
-        </button>
+  <aside class="panel" aria-label="Ergebnis und Einstellungen">
+    <div class="body" data-s="search overview">
+      <div class="result">
+        <div class="ok" aria-hidden="true"><svg class="ic"><use href="#i-check"/></svg></div>
+        <div><b id="resultTitle"></b><span id="resultSub"></span></div>
       </div>
-    </div>
-
-    <div class="group field" id="plateField" style="display:flex">
-      <span class="label">Vorlage</span>
-      <select id="tpl"></select>
-
-      <div id="deExtras">
-        <span class="label" style="margin-top:12px;display:block">Schild</span>
-        <div class="seg two" id="sideSeg">
-          <button data-side="front" class="on">Vorne · ohne TÜV</button>
-          <button data-side="rear">Hinten · mit TÜV</button>
-        </div>
-
-        <div class="row" id="huRow" style="margin-top:9px;display:none">
-          <span class="label" style="flex:none;width:60px">HU MM/JJ</span>
-          <input id="huText" type="text" value="12/27" maxlength="5" style="flex:1">
-        </div>
-
-        <label class="chk" id="seasonToggle"><input type="checkbox" id="seasonOn"> Saisonkennzeichen</label>
-        <div class="row" id="seasonRow" style="display:none">
-          <span class="label" style="flex:none">von</span>
-          <input id="seasonFrom" type="text" value="03" maxlength="2" style="width:52px;text-align:center">
-          <span class="label" style="flex:none">bis</span>
-          <input id="seasonTo" type="text" value="10" maxlength="2" style="width:52px;text-align:center">
+      <div class="progress" data-s="search" role="progressbar" aria-label="Erkennung läuft"></div>
+      <ul class="cards" id="plateList" data-s="overview" aria-label="Verdeckte Kennzeichen"></ul>
+      <div data-s="overview">
+        <span class="lbl" id="modesAllLbl">Verdecken mit</span>
+        <div class="tiles" id="modesAll" role="group" aria-labelledby="modesAllLbl">
+          <button class="tile" data-mode="bar"><span class="mini bar"></span>Balken</button>
+          <button class="tile" data-mode="blur"><span class="mini blur">AB C1</span>Unscharf</button>
+          <button class="tile" data-mode="plate"><span class="mini">AB C1</span>Kennzeichen</button>
         </div>
       </div>
-
-      <span class="label" style="margin-top:12px;display:block">Text auf dem Schild</span>
-      <input id="plateText" type="text" value="AB CD 123" maxlength="14" spellcheck="false">
-      <span class="val" style="width:auto;color:var(--muted)">H- oder E-Zusatz einfach anhängen, z. B. AB CD 123H</span>
-
-      <label class="chk"><input type="checkbox" id="holderOn"> Kennzeichenhalter</label>
-      <div class="field" id="holderRow" style="display:none">
-        <input id="holderText" type="text" value="www.meine-website.de" maxlength="40" spellcheck="false"
-               style="text-transform:none;font-size:13px">
-      </div>
-
-      <span class="label" style="margin-top:12px;display:block">Integration</span>
-      <div class="row">
-        <span class="label" style="flex:none;width:60px">Licht</span>
-        <input id="light" type="range" min="0" max="100" value="42">
-        <span class="val" id="lightVal">42</span>
-      </div>
-      <div class="row">
-        <span class="label" style="flex:none;width:60px">Patina</span>
-        <input id="wear" type="range" min="0" max="100" value="2">
-        <span class="val" id="wearVal">2</span>
-      </div>
-      <div class="row">
-        <span class="label" style="flex:none;width:60px">Vorschau</span>
-        <input id="alpha" type="range" min="20" max="100" value="100"
-               title="nur die Vorschau wird durchsichtig, gespeichert wird immer deckend">
-        <span class="val" id="alphaVal">100</span>
-      </div>
-      <span class="val" style="width:auto;color:var(--muted)">durchsichtig nur zum Ausrichten, gespeichert wird deckend</span>
+      <p class="missing" data-s="overview">Ein Kennzeichen fehlt? <button class="link" id="addPlate">Selbst markieren</button></p>
     </div>
 
-    <div class="group" id="blurField" style="display:none">
-      <span class="label">Stärke</span>
-      <div class="row">
-        <input id="blur" type="range" min="4" max="90" value="26">
-        <span class="val" id="blurVal">26</span>
+    <div class="body" data-s="mark">
+      <button class="back" id="markBack"><svg class="ic" aria-hidden="true"><use href="#i-back"/></svg>Zur Übersicht</button>
+      <h2 id="markTitle" tabindex="-1">Kennzeichen markieren</h2>
+      <p class="sub" id="markSub"></p>
+      <ol class="corner-guide" id="cornerSteps" aria-label="Reihenfolge der Ecken"></ol>
+      <div class="links">
+        <button class="link" id="dropDraft">Ecken neu setzen</button>
+        <button class="link" id="autodetect" disabled>Automatisch suchen</button>
       </div>
     </div>
 
-    <div class="divider"></div>
-
-    <div class="group">
-      <span class="label">Kennzeichen</span>
-      <button class="btn" id="autodetect" disabled>Kennzeichen automatisch finden</button>
-      <button class="btn" id="addPlate" disabled>Weiteres Kennzeichen markieren</button>
-      <button class="btn ghost" id="remove" disabled>Kennzeichen entfernen</button>
+    <div class="body" data-s="adjust">
+      <button class="back" id="adjustBack"><svg class="ic" aria-hidden="true"><use href="#i-back"/></svg>Zur Übersicht</button>
+      <h2 id="adjustTitle" tabindex="-1">Kennzeichen anpassen</h2>
+      <div>
+        <span class="lbl" id="modesLbl">Verdecken mit</span>
+        <div class="seg three" id="modes" role="group" aria-labelledby="modesLbl">
+          <button data-mode="bar">Balken</button><button data-mode="blur">Unscharf</button><button data-mode="plate">Kennzeichen</button>
+        </div>
+      </div>
+      <div class="fields" id="plateField">
+        <label><span class="lbl">Text auf dem Schild<small class="hide-m">H oder E am Ende möglich</small></span>
+          <input class="inp" id="plateText" type="text" value="AB CD 123" maxlength="14" spellcheck="false" autocomplete="off"></label>
+        <div id="deExtras">
+          <div class="seg" id="sideSeg" role="group" aria-label="Schild vorn oder hinten">
+            <button data-side="front">Vorne</button><button data-side="rear">Hinten mit TÜV</button>
+          </div>
+          <label class="sl" id="huRow"><span>HU Monat/Jahr</span>
+            <input class="txt" id="huText" type="text" value="12/27" maxlength="5" inputmode="numeric"></label>
+        </div>
+        <select class="txt" id="tpl" aria-label="Vorlage"></select>
+        <label class="sl"><span>Licht</span><input id="light" type="range" min="0" max="100" value="42"><output id="lightVal">42</output></label>
+        <label class="sl"><span>Patina</span><input id="wear" type="range" min="0" max="100" value="2"><output id="wearVal">2</output></label>
+        <label class="sl" title="Nur die Ansicht wird durchsichtig, gespeichert wird immer deckend"><span>Vorschau</span>
+          <input id="alpha" type="range" min="20" max="100" value="100"><output id="alphaVal">100</output></label>
+        <small class="note">Durchsichtig nur zum Ausrichten, gespeichert wird deckend.</small>
+        <details class="more" id="more">
+          <summary>Halter und Saison</summary>
+          <label class="chk"><input type="checkbox" id="holderOn">Kennzeichenhalter</label>
+          <input class="txt" id="holderText" type="text" value="www.meine-website.de" maxlength="40" spellcheck="false"
+                 aria-label="Aufdruck auf dem Halter">
+          <label class="chk" id="seasonToggle"><input type="checkbox" id="seasonOn">Saisonkennzeichen</label>
+          <div class="sl" id="seasonRow">
+            <label>von <input class="txt" id="seasonFrom" type="text" value="03" maxlength="2" inputmode="numeric"></label>
+            <label>bis <input class="txt" id="seasonTo" type="text" value="10" maxlength="2" inputmode="numeric"></label>
+          </div>
+        </details>
+      </div>
+      <div class="fields" id="blurField">
+        <label class="sl"><span>Stärke</span><input id="blur" type="range" min="4" max="90" value="26"><output id="blurVal">26</output></label>
+      </div>
     </div>
 
-    <div class="actions">
-      <div class="btn-2">
-        <button class="btn" id="undo" disabled>Rückgängig</button>
-        <button class="btn" id="redo" disabled>Wiederholen</button>
-      </div>
-      <button class="btn ghost" id="reset" disabled>Alles zurück</button>
-      <button class="btn primary" id="download" disabled>Bild herunterladen</button>
+    <div class="foot" data-s="search overview mark">
       <div class="notice" id="dlNote" role="alert" hidden>
         <span id="dlNoteText"></span>
         <button class="btn" id="dlDropDraft">Angefangene Markierung verwerfen</button>
         <button class="btn" id="dlAnyway">Trotzdem ohne Verdecken speichern</button>
       </div>
-      <div class="status" id="status">
-        <span class="dot">●</span> warte auf Bild
-      </div>
-      <div class="status" style="border:0;padding-top:0">
-        <span class="kbd">Enter</span> weiteres Kennzeichen · <span class="kbd">Esc</span> Auswahl aufheben · <span class="kbd">Entf</span> entfernen · <span class="kbd">⌘/Ctrl Z</span> rückgängig
-      </div>
+      <button class="btn primary big" id="download" disabled>
+        <svg class="ic free" aria-hidden="true"><use href="#i-download"/></svg><svg class="ic lock" aria-hidden="true"><use href="#i-lock"/></svg>Bild herunterladen
+      </button>
+      <p class="meta hide-m" id="meta"></p>
+    </div>
+    <div class="foot rowf" data-s="adjust">
+      <button class="btn ghost warn" id="remove">Entfernen</button>
+      <button class="btn primary" id="done">Fertig</button>
     </div>
   </aside>
 </div>
 
-<a id="dl" class="hidden"></a>
+<div class="sr" id="status" role="status" aria-live="polite"></div>
+<a id="dl" hidden></a>
 
 <script type="module" src="/src/main.js"></script>
 </body>

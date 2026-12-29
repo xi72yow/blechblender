@@ -1,6 +1,7 @@
 // lightweight guided tour; dark overlay with a spotlight on each target and
 // an explaining popover; no dependencies. steps fall back to a secondary
-// selector (or center) when the primary target isn't visible yet.
+// selector when the primary target is not visible, and a step whose target is
+// not on screen at all is skipped.
 const STEPS = [
   { title:"Willkommen",
     text:"In wenigen Schritten machst du Kennzeichen auf deinen Fotos unkenntlich, komplett im Browser. Dein Bild wird nie hochgeladen.", demo:"none" },
@@ -27,7 +28,7 @@ const store = {
   mark(){ try{ localStorage.setItem("bb_tour_seen","1"); }catch(e){} },
 };
 
-let root=null, idx=0;
+let root=null, idx=0, walk=0;
 let api={}, demoActive=false;
 
 const visible = el => { if(!el) return false; const r=el.getBoundingClientRect(); return r.width>2 && r.height>2; };
@@ -55,8 +56,8 @@ function build(){
   document.body.appendChild(root);
   root.querySelector(".tour-x").onclick=end;
   root.querySelector(".tour-skip").onclick=end;
-  root.querySelector(".tour-prev").onclick=()=>go(idx-1);
-  root.querySelector(".tour-next").onclick=()=>{ idx>=STEPS.length-1 ? end() : go(idx+1); };
+  root.querySelector(".tour-prev").onclick=()=>go(idx-1,-1);
+  root.querySelector(".tour-next").onclick=()=>go(idx+1);
   window.addEventListener("keydown",onKey,true);
   window.addEventListener("resize",reposition);
 }
@@ -64,18 +65,31 @@ function onKey(e){
   if(!root) return;
   if(e.key==="Escape"){ e.preventDefault(); end(); }
   else if(e.key==="ArrowRight"){ e.preventDefault(); if(idx<STEPS.length-1) go(idx+1); }
-  else if(e.key==="ArrowLeft"){ e.preventDefault(); if(idx>0) go(idx-1); }
+  else if(e.key==="ArrowLeft"){ e.preventDefault(); if(idx>0) go(idx-1,-1); }
 }
-function go(i){
-  idx=Math.max(0,Math.min(STEPS.length-1,i));
+const frame = () => new Promise(r=>requestAnimationFrame(r));
+// show step i, or the nearest one in direction dir that has its target on screen.
+// past the last step the tour is over; the first step has no target and always shows
+async function go(i, dir=1){
+  const mine=++walk;
+  for(;; i+=dir){
+    if(i>=STEPS.length) return end();
+    const step=STEPS[i];
+    if(demoActive && api.showPoints) api.showPoints(step.demo||"none");
+    await frame();               // the page follows the demo state, then the target is known
+    if(!root || mine!==walk) return;
+    const el=targetFor(step);
+    if(el || !step.sel || i===0) return show(i,el);
+  }
+}
+function show(i, el){
+  idx=i;
   const step=STEPS[idx];
   root.querySelector(".tour-step").textContent=`${idx+1} / ${STEPS.length}`;
   root.querySelector(".tour-title").textContent=step.title;
   root.querySelector(".tour-text").innerHTML=step.text;
   root.querySelector(".tour-prev").style.visibility = idx===0 ? "hidden":"visible";
   root.querySelector(".tour-next").textContent = idx===STEPS.length-1 ? "Fertig":"Weiter";
-  if(demoActive && api.showPoints) api.showPoints(step.demo||"none");
-  const el=targetFor(step);
   if(el) el.scrollIntoView({block:"center",inline:"nearest",behavior:"auto"});
   requestAnimationFrame(()=>position(el));
 }

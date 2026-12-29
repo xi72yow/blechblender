@@ -34,9 +34,6 @@ function step(from, to){
 }
 export const undo = () => step(past, future);
 export const redo = () => step(future, past);
-// back to the state the image started with; every step stays redoable
-export function rewind(){ const any=past.length>0; while(undo()); return any; }
-
 export const canUndo = () => past.length>0;
 export const canRedo = () => future.length>0;
 export const pristine = () => !past.length && !future.length;

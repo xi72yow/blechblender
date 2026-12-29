@@ -11,15 +11,17 @@ export const state = {
   plates:[],               // [{id, quad:[4 x {x,y}], fx}] in paint order, natural coords
   selected:null,           // plate being edited; always the last (topmost) entry
   draft:[],                // 0..3 corners of a plate that is being marked
+  marking:false,           // corners for one more plate are wanted although plates exist
   previewAlpha:1,          // view-only opacity of the selected dummy plate, never exported
+  peek:false,              // view-only: the untouched photo while the peek button is held
   ratingValue:null,        // annotate: optional slider rating for the current image (0..1) or null
   dragIndex:-1,            // corner being dragged
   hoverIndex:-1,           // corner under the mouse
   movingQuad:false,        // whole quad being dragged
 };
 
-// effect of the next plate. the panel shows it while nothing is selected, and it
-// follows the selected plate, so a new plate continues with what was last on screen
+// effect of the next plate. it follows the plate that was edited last and the
+// choice made for all plates, so a new plate continues with what was last on screen
 export const defaults = {
   mode:"plate",
   blurAmt:26,

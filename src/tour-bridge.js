@@ -2,15 +2,14 @@
 // this small api so it can teach the core interaction without touching a
 // user's own image
 import { ANNOTATE, state } from "./state.js";
-import { view } from "./dom.js";
-import { vp, clampPan, applyView, resetView } from "./viewport.js";
-import { scheduleRender } from "./render.js";
+import { centreOn, resetView, glide } from "./viewport.js";
+import { scheduleRender, refreshUi } from "./render.js";
 import { detectOn } from "./detection.js";
 import { loadImage, unloadImage } from "./image.js";
 import { resetHistory } from "./history.js";
 import { activePoints, replacePlates, placePoint } from "./plates.js";
 import { initTour } from "./tour.js";
-import demoUrl from "./assets/demo.jpg";
+import { loadDemo } from "./demo.js";
 
 // tunable demo values (normalized 0..1)
 const DEMO_QUAD=[[0.074,0.552],[0.194,0.549],[0.196,0.598],[0.075,0.602]];
@@ -20,32 +19,18 @@ const clearDemoAnim=()=>{ demoTimers.forEach(clearTimeout); demoTimers=[]; };
 const demoPts=()=>DEMO_QUAD.map(([u,v])=>({x:u*state.NW,y:v*state.NH}));
 // the demo plates are staged, not edited: no undo steps pile up behind the tour
 function showDemo(quads){ replacePlates(quads); resetHistory(); scheduleRender(); }
-function tourLoadDemo(){
-  return new Promise(res=>{
-    const img=new Image();
-    img.onload=()=>{ loadImage(img); res(); };
-    img.onerror=res; img.src=demoUrl;
-  });
-}
+async function tourLoadDemo(){ const img=await loadDemo(); if(img) loadImage(img); }
 // smoothly move a normalized image point to the stage center at a given zoom
-function tourFocus(){
-  const {zoom:z,cx,cy}=DEMO_FOCUS;
-  view.classList.add("tour-zooming");
-  vp.zoom=z; vp.panX=-(cx-0.5)*view.offsetWidth*z; vp.panY=-(cy-0.5)*view.offsetHeight*z;
-  clampPan(); applyView();
-  demoTimers.push(setTimeout(()=>view.classList.remove("tour-zooming"),550));
-}
-function tourReset(){
-  view.classList.add("tour-zooming");
-  resetView();
-  demoTimers.push(setTimeout(()=>view.classList.remove("tour-zooming"),550));
-}
+function tourFocus(){ const {zoom,cx,cy}=DEMO_FOCUS; glide(()=>centreOn(cx*state.NW,cy*state.NH,zoom)); }
+function tourReset(){ glide(resetView); }
 function tourShowPoints(kind){
   clearDemoAnim();
   if(!state.NW) return;
   if(kind==="none"){ showDemo([]); tourReset(); return; }
-  tourFocus();                       // zoom onto the plate so it's readable on mobile
-  if(kind==="all"){ showDemo([demoPts()]); return; }
+  // zoom onto the plate so it is readable on mobile. with the plate up first:
+  // the stage has another size once the ui shows the adjust screen
+  if(kind==="all"){ showDemo([demoPts()]); refreshUi(); tourFocus(); return; }
+  tourFocus();
   loopCorners();                     // repeat while the step stays active
 }
 // ease a corner from its current spot to a target over dur ms (start captured

@@ -3,47 +3,40 @@
 import { ANNOTATE, state } from "./state.js";
 import { $, anStatus } from "./dom.js";
 import { doc } from "./document.js";
-import { scheduleRender, refreshUi } from "./render.js";
+import { scheduleRender, refreshUi, onUiRefresh } from "./render.js";
 import { insideQuad } from "./geometry.js";
 import { checkpoint, pristine } from "./history.js";
 import { addPlates, replacePlates } from "./plates.js";
 import { detectPlate, detectorReady } from "./detect.js";
 
-// detection feature rollout. flip DETECT_PHASE as the product launches; the
-// button text + enabled state follow. NOTE: only "soon" (off) and "free" (open)
-// are enforced today. "limited" (N free uses, account/IP based) and "paid"
-// (premium: presets, saved plate, purchase) are placeholder labels - the usage
+// detection feature rollout. flip DETECT_PHASE as the product launches; with the
+// phase off the app leads straight into marking by hand. NOTE: only "soon" (off)
+// and "free" (open) are enforced today. "limited" (N free uses, account/IP based)
+// and "paid" (premium: presets, saved plate, purchase) are placeholders - the usage
 // metering / billing / preset storage behind them is not built yet.
 const DETECT_PHASE = "free";   // soon | free | limited | paid
-const PHASES = {
-  soon:    { on:false, label:"Erkennung: bald verfügbar",     title:"Automatische Kennzeichen-Erkennung kommt bald" },
-  free:    { on:true,  label:"Kennzeichen automatisch finden", title:"" },
-  limited: { on:true,  label:"Kennzeichen automatisch finden", title:"kostenlos begrenzt nutzbar" },
-  paid:    { on:false, label:"Erkennung: Premium",            title:"Premium-Feature, bitte freischalten" },
-};
-export const phaseOn = () => PHASES[DETECT_PHASE].on;
+const PHASES = { soon:false, free:true, limited:true, paid:false };
+export const phaseOn = () => PHASES[DETECT_PHASE];
 // detection is always live in the labelling harness (?annotate), independent of the
 // public rollout phase; gate the detect button + preload on this, not phaseOn alone,
 // else #autodetect stays disabled in annotate and the harness waitDetect() polls 20s
 export const detectOn = () => phaseOn() || ANNOTATE;
 
 // auto-detect the plate and drop a 4-corner suggestion the user can fine-tune
-let detecting=false, detectorOK=false;   // detectorOK: a pose model has loaded
+let detecting=false;
+let detector="loading";   // pose model: loading | ready | missing
 let stale=false;   // another image arrived while the model was busy: that result is void
+let outcome=null;  // how the last run on this image ended, when it added nothing: none | nothing-new | failed
 export const detectionBusy = () => detecting;
-export const canDetect = () => detectorOK && detectOn();
+export const canDetect = () => detector==="ready" && detectOn();
+// nothing automatic to expect: the phase is off or the model file is not there
+export const detectionOff = () => !detectOn() || detector==="missing";
+export const detectionOutcome = () => outcome;
+export const forgetOutcome = () => { outcome=null; };
 // annotate shows a found-count badge; registered there so this module stays ui-agnostic
 let onFound = () => {};
 export const setFoundHandler = fn => { onFound=fn; };
-// reflect model + phase on the detect button (called on state change, not per-frame,
-// so it never clobbers the transient "Suche…" / result messages autoDetect sets)
-function applyDetectState(){
-  const ad=$("#autodetect");
-  if(detectorOK && detectOn()){ ad.textContent="Kennzeichen automatisch finden"; ad.removeAttribute("title"); }
-  else { const ph = phaseOn() ? PHASES.soon : PHASES[DETECT_PHASE];   // model missing -> show "soon"
-    ad.textContent=ph.label; ph.title ? ad.title=ph.title : ad.removeAttribute("title"); }
-  refreshUi();
-}
+
 // two quads mark the same plate when either centre lies inside the other
 const centre = q => ({ x:q.reduce((a,p)=>a+p.x,0)/4, y:q.reduce((a,p)=>a+p.y,0)/4 });
 const samePlate = (a,b) => insideQuad(centre(a),b) || insideQuad(centre(b),a);
@@ -67,29 +60,29 @@ export async function autoDetect(){
   // the public app respects the rollout phase; the labelling harness (?annotate)
   // always detects, it's the internal tool and the model is present locally
   if(!ANNOTATE && !phaseOn()) return;
-  if(!(await detectorReady())){ detectorOK=false; applyDetectState(); return; }
-  detectorOK=true;
-  const btn=$("#autodetect");
-  detecting=true; stale=false; btn.disabled=true; btn.textContent="Suche Kennzeichen…";
+  detecting=true; stale=false; outcome=null; refreshUi();
+  if(!(await detectorReady())){ detecting=false; detector="missing"; refreshUi(); return; }
+  detector="ready"; stale=false;   // whatever arrived while the model loaded is the photo in doc by now
   anStatus("Suche Kennzeichen …");
   const t0=performance.now();
-  const done=msg=>{ detecting=false; btn.textContent=msg; window.__bbLog?.("detect total", performance.now()-t0);
-    anStatus(msg==="Kennzeichen automatisch finden" ? "Vorschlag gesetzt, Ecken prüfen" : msg);
-    if(msg!=="Kennzeichen automatisch finden") setTimeout(()=>{ btn.textContent="Kennzeichen automatisch finden"; refreshUi(); },2000);
-    else refreshUi(); };
+  const done=(result,msg)=>{ detecting=false; outcome=result; window.__bbLog?.("detect total", performance.now()-t0);
+    anStatus(msg); refreshUi(); };
   try{
     const r=await detectPlate(doc);
-    if(stale){ stale=false; detecting=false; return autoDetect(); }
-    if(!r||!r.length){ done("Kein Kennzeichen gefunden"); if(ANNOTATE) onFound(0); return; }
+    if(stale){ detecting=false; return autoDetect(); }
+    if(!r||!r.length){ done("none","Kein Kennzeichen gefunden"); if(ANNOTATE) onFound(0); return; }
     const before=state.plates.length, n=applyDetections(r);
     if(ANNOTATE){ onFound(n); anStatus(`${n} Kennzeichen gefunden, Ecken prüfen`); }
-    done(ANNOTATE || state.plates.length>before ? "Kennzeichen automatisch finden" : "Keine weiteren Kennzeichen gefunden");
-  }catch(e){ console.error(e); done("Erkennung fehlgeschlagen"); }
+    if(ANNOTATE || state.plates.length>before) done(null,"Vorschlag gesetzt, Ecken prüfen");
+    else done("nothing-new","Keine weiteren Kennzeichen gefunden");
+  }catch(e){ console.error(e); done("failed","Erkennung fehlgeschlagen"); }
 }
 
 export function initDetection(){
   $("#autodetect").addEventListener("click",autoDetect);
-  // set the initial button state; only load a model when the feature is active
-  if(detectOn()) detectorReady().then(ok=>{ detectorOK=ok; applyDetectState(); });
-  else applyDetectState();
+  // the bb-trainer harness waits on this button: disabled while a run is under way
+  onUiRefresh(()=>{ $("#autodetect").disabled = !canDetect() || !state.NW || detecting; });
+  // only load a model when the feature is active
+  if(detectOn()) detectorReady().then(ok=>{ detector=ok ? "ready" : "missing"; refreshUi(); });
+  else refreshUi();
 }

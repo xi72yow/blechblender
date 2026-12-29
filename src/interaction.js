@@ -1,12 +1,13 @@
 // pointer input on the view canvas: place and drag corners, select and move
 // plates, pan, pinch and wheel zoom
-import { state } from "./state.js";
+import { ANNOTATE, state } from "./state.js";
 import { view, anStatus } from "./dom.js";
 import { insideQuad } from "./geometry.js";
 import { vp, clampZoom, clampPan, applyView, zoomAt, evtPt } from "./viewport.js";
 import { scheduleRender } from "./render.js";
 import { checkpoint } from "./history.js";
-import { activePoints, unselected, select, placePoint } from "./plates.js";
+import { activePoints, unselected, placePoint } from "./plates.js";
+import { screen, adjustPlate } from "./screen.js";
 
 const pointers=new Map();      // active pointer id -> client {x,y}
 let pinch=null;                // {dist,midX,midY} while two fingers are down
@@ -31,7 +32,9 @@ function startPinch(){
   const [a,b]=[...pointers.values()];
   pinch={ dist:Math.hypot(b.x-a.x,b.y-a.y)||1, midX:(a.x+b.x)/2, midY:(a.y+b.y)/2 };
 }
-const idleCursor = () => !state.selected ? "crosshair" : (vp.zoom>1?"grab":"default");
+// free space takes a corner only while a plate is being marked (annotate: whenever none is selected)
+const placing = () => ANNOTATE ? !state.selected : screen()==="mark";
+const idleCursor = () => placing() ? "crosshair" : (vp.zoom>1?"grab":"default");
 
 export function initInteraction(){
   view.addEventListener("pointerdown",e=>{
@@ -109,11 +112,11 @@ export function initInteraction(){
     pointers.delete(e.pointerId);
     if(pointers.size<2) pinch=null;
     if(pointers.size===0){
-      // a tap (no pan, no grab): select the plate under it, else place a corner
+      // a tap (no pan, no grab): open the plate under it, else place a corner
       if(state.dragIndex<0 && !panning && !state.movingQuad && downClient && state.NW){
         const p=evtPt(e);
-        if(picked){ select(picked); anStatus("Kennzeichen ausgewählt, Ecken anpassen oder Entfernen"); }
-        else if(!state.selected && nearIndex(p)<0) placePoint(p);
+        if(picked){ adjustPlate(picked); anStatus("Kennzeichen ausgewählt, Ecken anpassen oder Entfernen"); }
+        else if(placing() && nearIndex(p)<0) placePoint(p);
       }
       state.dragIndex=-1; panning=false; state.movingQuad=false; moveFrom=null; downClient=null; picked=null;
       state.hoverIndex = state.NW ? nearIndex(evtPt(e)) : -1;
